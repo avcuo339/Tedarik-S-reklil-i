@@ -1,0 +1,154 @@
+import {createServer} from 'node:http';
+import {createHash, createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
+import {createReadStream, createWriteStream, mkdirSync, readFileSync, renameSync, unlinkSync} from 'node:fs';
+import {join} from 'node:path';
+import {Transform} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import {DatabaseSync} from 'node:sqlite';
+
+const {ADMIN_PASSWORD, SESSION_SECRET, RAILWAY_VOLUME_MOUNT_PATH, PORT='3000'}=process.env;
+const admin=process.env.ADMIN_USERNAME||'omer.avcu';
+if(!ADMIN_PASSWORD||ADMIN_PASSWORD.length<12||!SESSION_SECRET||SESSION_SECRET.length<32){
+ throw Error('ADMIN_PASSWORD (en az 12 karakter) ve SESSION_SECRET (en az 32 karakter) gerekli.');
+}
+const folder=RAILWAY_VOLUME_MOUNT_PATH||process.env.DATA_DIR;
+if(!folder) throw Error('Kalıcı arşiv için Railway Volume bağlayın.');
+mkdirSync(folder,{recursive:true});
+const db=new DatabaseSync(join(folder,'archive.db'));
+db.exec(`PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, source TEXT NOT NULL, name TEXT NOT NULL, savedAt INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS selected(source TEXT PRIMARY KEY, id TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+const html=readFileSync(new URL('./index.html',import.meta.url));
+const sources=new Set(['workbook','Kesintiler','Trafolar','CRM','OSOS','Ihbar','Tum_Kesintiler','SCADA','Is_Emirleri','Loglar']);
+const active=(source,id)=>db.prepare('SELECT id FROM selected WHERE source=? AND id=?').get(source,id);
+const report=(source,id)=>db.prepare('SELECT * FROM reports WHERE source=? AND id=?').get(source,id);
+const published=()=>Boolean(db.prepare("SELECT 1 FROM settings WHERE name='published'").get());
+const select=db.prepare('INSERT INTO selected VALUES (?,?) ON CONFLICT(source) DO UPDATE SET id=excluded.id');
+const removeSelection=db.prepare('DELETE FROM selected WHERE source=?');
+const same=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
+const sign=value=>createHmac('sha256',SESSION_SECRET).update(value).update('\0').update(ADMIN_PASSWORD).digest('base64url');
+const cookieValue=(req)=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith('tablo_session='))?.slice(14);
+function isOwner(req){
+ const token=cookieValue(req);
+ if(!token) return false;
+ const [expiry,tag,...extra]=token.split('.');
+ return !extra.length&&Boolean(tag)&&/^\d+$/.test(expiry)&&Number(expiry)>Date.now()&&same(tag,sign(expiry));
+}
+const cookie=(value,age)=>`tablo_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${process.env.RAILWAY_ENVIRONMENT ? '; Secure' : ''}`;
+const json=(res,status,body)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
+async function body(req){
+ let size=0;
+ const chunks=[];
+ for await(const chunk of req){
+  size+=chunk.length;
+  if(size>8192) throw Error('Geçersiz istek.');
+  chunks.push(chunk);
+ }
+ return JSON.parse(Buffer.concat(chunks));
+}
+let attempts=0, windowStart=0;
+async function api(req,res,path){
+ if(req.method!=='GET'&&req.headers['x-tablo-archive']!=='1') return json(res,403,{error:'Geçersiz istek.'});
+ if(path==='/api/login'&&req.method==='POST'){
+  if(Date.now()-windowStart>60000){windowStart=Date.now();attempts=0;}
+  if(attempts>=20) return json(res,429,{error:'Çok fazla giriş denemesi. Bir dakika sonra tekrar deneyin.'});
+  attempts++;
+  const {username,password}=await body(req);
+  if(typeof username!=='string'||typeof password!=='string'||!same(username,admin)||!same(password,ADMIN_PASSWORD)){
+   return json(res,401,{error:'Kullanıcı adı veya şifre hatalı.'});
+  }
+  attempts=0;
+  const expiry=String(Date.now()+8*60*60*1000);
+  res.setHeader('Set-Cookie',cookie(expiry+'.'+sign(expiry),28800));
+  return json(res,200,{ok:true});
+ }
+ if(path==='/api/logout'&&req.method==='POST'){
+  res.setHeader('Set-Cookie',cookie('',0));
+  return json(res,200,{ok:true});
+ }
+ const owner=isOwner(req);
+ if(path==='/api/archive'&&req.method==='GET'){
+  const visible=published();
+  const selected=owner||visible?db.prepare('SELECT source,id FROM selected').all().map(({source,id})=>[source,id]):[];
+  const entries=owner?db.prepare('SELECT * FROM reports ORDER BY savedAt DESC').all():selected.map(([source,id])=>report(source,id));
+  return json(res,200,{owner,published:visible,selected,entries:entries.filter(Boolean).map(({name,...row})=>({...row,file:{name}}))});
+ }
+ const [, , , source, action, id]=path.split('/');
+ if(path==='/api/archive/publication'&&req.method==='PUT'){
+  if(!owner) return json(res,403,{error:'Bu işlem yöneticiye açık.'});
+  const {enabled}=await body(req);
+  if(typeof enabled!=='boolean') return json(res,400,{error:'Geçersiz yayın ayarı.'});
+  if(enabled) db.prepare("INSERT OR IGNORE INTO settings VALUES ('published','1')").run();
+  else db.prepare("DELETE FROM settings WHERE name='published'").run();
+  return json(res,200,{published:enabled});
+ }
+ if(!path.startsWith('/api/archive/')||!sources.has(source)) return json(res,404,{error:'İşlem bulunamadı.'});
+ if(req.method==='GET'&&action==='file'){
+  if((!owner&&(!published()||!active(source,id??'')))||!report(source,id??'')) return json(res,404,{error:'Rapor bulunamadı.'});
+  res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment'});
+  await pipeline(createReadStream(join(folder,id)),res);
+  return;
+ }
+ if(!owner) return json(res,403,{error:'Bu işlem yöneticiye açık.'});
+ if(req.method==='PUT'&&action==='upload'){
+  const name=decodeURIComponent(req.headers['x-report-name']||'');
+  if(!/\.(xlsx|csv)$/i.test(name)||name.length>255) return json(res,400,{error:'Excel veya CSV dosyası seçin.'});
+  const key=randomUUID(), temp=join(folder,key+'.tmp');
+  let size=0;
+  const limit=new Transform({transform(chunk,_,done){
+   size+=chunk.length;
+   done(size>100*1024*1024?Error('Dosya 100 MB sınırını aşıyor.'):null,chunk);
+  }});
+  try{
+   await pipeline(req,limit,createWriteStream(temp,{flags:'wx'}));
+   if(!size) throw Error('Dosya boş.');
+   renameSync(temp,join(folder,key));
+   db.exec('BEGIN');
+   try{
+    db.prepare('INSERT INTO reports VALUES (?,?,?,?)').run(key,source,name,Date.now());
+    select.run(source,key);
+    db.exec('COMMIT');
+   }catch(error){db.exec('ROLLBACK');unlinkSync(join(folder,key));throw error;}
+  }finally{
+   try{unlinkSync(temp);}catch(error){if(error.code!=='ENOENT') throw error;}
+  }
+  return json(res,201,{id:key});
+ }
+ if(req.method==='PUT'&&action==='selection'){
+  const {id}=await body(req);
+  if(id==='') removeSelection.run(source);
+  else if(typeof id==='string'&&report(source,id)) select.run(source,id);
+  else return json(res,404,{error:'Rapor bulunamadı.'});
+  return json(res,200,{ok:true});
+ }
+ if(req.method==='DELETE'&&action==='file'&&report(source,id??'')){
+  db.exec('BEGIN');
+  try{
+   db.prepare('DELETE FROM selected WHERE source=? AND id=?').run(source,id);
+   db.prepare('DELETE FROM reports WHERE source=? AND id=?').run(source,id);
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  try{unlinkSync(join(folder,id));}catch(error){if(error.code!=='ENOENT') console.error('Arşiv dosyası silinemedi:',error.code);}
+  return json(res,200,{ok:true});
+ }
+ return json(res,404,{error:'İşlem bulunamadı.'});
+}
+createServer(async(req,res)=>{
+ res.setHeader('Cache-Control','no-store');
+ res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('X-Frame-Options','DENY');
+ const path=new URL(req.url,'http://localhost').pathname;
+ try{
+  if(req.method==='GET'&&path==='/health') return json(res,200,{ok:true});
+  if(req.method==='GET'&&path==='/'){
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+   return res.end(html);
+  }
+  await api(req,res,path);
+ }catch(error){
+  if(!res.headersSent&&!res.destroyed) json(res,400,{error:'Arşiv isteği tamamlanamadı.'});
+  else if(!res.destroyed) res.destroy();
+  console.error('Arşiv isteği:',error.name,error.code||'');
+ }
+}).listen(Number(PORT),'0.0.0.0');
