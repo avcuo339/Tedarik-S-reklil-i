@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {createHash, createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
+import {createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual} from 'node:crypto';
 import {createReadStream, createWriteStream, mkdirSync, readFileSync, renameSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {Transform} from 'node:stream';
@@ -24,7 +24,8 @@ const db=new DatabaseSync(join(folder,'archive.db'));
 db.exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, source TEXT NOT NULL, name TEXT NOT NULL, savedAt INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS selected(source TEXT PRIMARY KEY, id TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS viewer_accounts(name TEXT PRIMARY KEY, salt TEXT, digest TEXT);`);
 const html=readFileSync(new URL('./index.html',import.meta.url));
 const sources=new Set(['workbook','Kesintiler','Trafolar','CRM','OSOS','Ihbar','Tum_Kesintiler','SCADA','Is_Emirleri','Loglar']);
 const active=(source,id)=>db.prepare('SELECT id FROM selected WHERE source=? AND id=?').get(source,id);
@@ -32,7 +33,16 @@ const report=(source,id)=>db.prepare('SELECT * FROM reports WHERE source=? AND i
 const select=db.prepare('INSERT INTO selected VALUES (?,?) ON CONFLICT(source) DO UPDATE SET id=excluded.id');
 const removeSelection=db.prepare('DELETE FROM selected WHERE source=?');
 const same=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
-const passwordFor=name=>name===admin?ADMIN_PASSWORD:viewers.get(name);
+const viewerAccount=db.prepare('SELECT salt,digest FROM viewer_accounts WHERE name=?');
+const putViewer=db.prepare('INSERT INTO viewer_accounts VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET salt=excluded.salt,digest=excluded.digest');
+const digestPassword=(password,salt)=>scryptSync(password,salt,32).toString('hex');
+function accountState(name){
+ if(name===admin) return {password:ADMIN_PASSWORD,stamp:ADMIN_PASSWORD};
+ const local=viewerAccount.get(name);
+ if(local) return local.digest ? {...local,stamp:local.salt+local.digest} : null;
+ const password=viewers.get(name);
+ return password ? {password,stamp:password} : null;
+}
 const sign=(value,password)=>createHmac('sha256',SESSION_SECRET).update(value).update('\0').update(password).digest('base64url');
 const cookieValue=(req)=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith('tablo_session='))?.slice(14);
 function accountFor(req){
@@ -41,8 +51,8 @@ function accountFor(req){
  const [encoded,expiry,tag,...extra]=token.split('.');
  if(extra.length||!tag||!/^\d+$/.test(expiry)||Number(expiry)<=Date.now()) return null;
  const name=Buffer.from(encoded,'base64url').toString('utf8');
- const password=passwordFor(name);
- return password&&same(tag,sign(encoded+'.'+expiry,password))?name:null;
+ const state=accountState(name);
+ return state&&same(tag,sign(encoded+'.'+expiry,state.stamp))?name:null;
 }
 const cookie=(value,age)=>`tablo_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${process.env.RAILWAY_ENVIRONMENT ? '; Secure' : ''}`;
 const json=(res,status,body)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
@@ -64,14 +74,17 @@ async function api(req,res,path){
   if(attempts>=20) return json(res,429,{error:'Çok fazla giriş denemesi. Bir dakika sonra tekrar deneyin.'});
   attempts++;
   const {username,password}=await body(req);
-  const expected=typeof username==='string'?passwordFor(username):undefined;
-  if(!expected||typeof password!=='string'||!same(password,expected)){
+  const state=typeof username==='string'?accountState(username):null;
+  const accepted=state&&typeof password==='string'&&password.length<=256&&(
+   state.salt?same(digestPassword(password,state.salt),state.digest):same(password,state.password)
+  );
+  if(!accepted){
    return json(res,401,{error:'Kullanıcı adı veya şifre hatalı.'});
   }
   attempts=0;
   const expiry=String(Date.now()+8*60*60*1000);
   const value=Buffer.from(username).toString('base64url')+'.'+expiry;
-  res.setHeader('Set-Cookie',cookie(value+'.'+sign(value,expected),28800));
+  res.setHeader('Set-Cookie',cookie(value+'.'+sign(value,state.stamp),28800));
   return json(res,200,{ok:true});
  }
  if(path==='/api/logout'&&req.method==='POST'){
@@ -81,6 +94,35 @@ async function api(req,res,path){
  const account=accountFor(req);
  if(!account) return json(res,401,{error:'Paneli görüntülemek için giriş yapın.'});
  const owner=account===admin;
+ if(path==='/api/users'){
+  if(!owner) return json(res,403,{error:'Bu işlem yalnızca yöneticiye açık.'});
+  if(req.method==='GET'){
+   const names=new Set(viewers.keys());
+   for(const row of db.prepare('SELECT name,digest IS NOT NULL AS active FROM viewer_accounts').all()){
+    if(row.active) names.add(row.name);
+    else names.delete(row.name);
+   }
+   return json(res,200,{users:[...names].sort((a,b)=>a.localeCompare(b,'tr'))});
+  }
+  if(req.method==='POST'||req.method==='DELETE'){
+   const {username,password}=await body(req);
+   if(typeof username!=='string'||!username||username!==username.trim()||username===admin){
+    return json(res,400,{error:'Geçerli bir izleyici kullanıcı adı yazın.'});
+   }
+   if(req.method==='DELETE'){
+    if(!accountState(username)) return json(res,404,{error:'İzleyici hesabı bulunamadı.'});
+    putViewer.run(username,null,null);
+    return json(res,200,{ok:true});
+   }
+   if(!/^[a-zA-Z0-9._-]{2,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256){
+    return json(res,400,{error:'Kullanıcı adı 2–64, şifre 12–256 karakter olmalı.'});
+   }
+   if(accountState(username)) return json(res,409,{error:'Bu kullanıcı adı zaten kayıtlı.'});
+   const salt=randomBytes(16).toString('hex');
+   putViewer.run(username,salt,digestPassword(password,salt));
+   return json(res,201,{ok:true});
+  }
+ }
  if(path==='/api/archive'&&req.method==='GET'){
   const selected=db.prepare('SELECT source,id FROM selected').all().map(({source,id})=>[source,id]);
   const entries=owner?db.prepare('SELECT * FROM reports ORDER BY savedAt DESC').all():selected.map(([source,id])=>report(source,id));

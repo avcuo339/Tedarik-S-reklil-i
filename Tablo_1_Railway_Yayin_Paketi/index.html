@@ -103,6 +103,11 @@ tbody tr:hover{background:#19273c}
 .login-panel input{width:100%;padding:.65rem;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:.5rem;font:inherit}
 #login-error{color:#ffd1da}
 @media(max-width:550px){.login-panel{margin:2rem 1rem}}
+#users-form{display:flex;flex-wrap:wrap;gap:.75rem;align-items:end}
+#users-form label{display:grid;gap:.35rem}
+#users-form input{font:inherit;padding:.55rem;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:.5rem}
+#users-list{padding:0;list-style:none}
+#users-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.5rem 0;border-bottom:1px solid var(--line)}
 </style>
 <section class="login-panel" id="login-panel" aria-labelledby="login-title">
 <h1 id="login-title">Tablo-1 Kontrol Paneli</h1>
@@ -117,6 +122,7 @@ tbody tr:hover{background:#19273c}
 <aside class="rail"><div class="brand"><span class="mark" aria-hidden="true">ϟ</span><div>Sistem İşletme<small>Tablo-1 Denetimi</small></div></div>
 <nav aria-label="Panel bölümleri"><a href="#overview"><span aria-hidden="true">◫</span> Genel Bakış</a><a href="#kaynaklar"><span aria-hidden="true">▤</span> Veri Kaynakları</a><a href="#kontroller"><span aria-hidden="true">✓</span> Kontrol Özeti</a><a href="#results"><span aria-hidden="true">≡</span> Bulgular</a></nav>
 <a class="template-link" download="TABLO_1_SABLONU.xlsx" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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">Tablo-1 şablonunu indir</a>
+<a id="users-link" href="#kullanicilar" hidden>Kullanıcı Yönetimi</a>
 <button type="button" class="secondary" id="logout" hidden>Çıkış yap</button></aside>
 <main id="overview">
 <section class="hero"><div class="eyebrow">TEDARİK SÜREKLİLİĞİ</div><h1>Tablo-1 Kontrol Paneli</h1><p>Kesinti kayıtlarını ve bağlı ihbarları raporlar üzerinden inceleyin.</p></section>
@@ -128,6 +134,17 @@ tbody tr:hover{background:#19273c}
 <article><span>CRM ihbarı</span><strong id="notice-crm">—</strong></article>
 </section>
 <section class="metrics" aria-label="Bulgu özeti"><article><span>Toplam bulgu</span><strong id="total">—</strong></article><article><span>CRM / OSOS bağlantı adayı</span><strong id="links">—</strong></article><article><span>Mükerrer OSOS bağlantısı</span><strong id="duplicates">—</strong></article></section>
+<section class="panel" id="kullanicilar" hidden>
+<h2>Kullanıcı Yönetimi</h2>
+<p>İzleyiciler seçili raporları ve bulguları görüntüleyebilir.</p>
+<form id="users-form" method="post" autocomplete="off">
+<label>Kullanıcı adı<input id="viewer-name" required minlength="2" maxlength="64" pattern="[A-Za-z0-9._\-]{2,64}" autocapitalize="none"></label>
+<label>İzleyici şifresi<input id="viewer-password" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+<button id="viewer-add" type="submit" class="secondary">İzleyici ekle</button>
+</form>
+<p id="users-status" role="status" aria-live="polite"></p>
+<ul id="users-list"></ul>
+</section>
 <div class="workspace" id="kaynaklar" hidden>
 <section class="panel"><h2>Veri kaynakları</h2><p>Tablo-1, Trafo, Tüm Kesintiler ve İhbar raporlarını kendi alanlarına yükleyin. Excel ve CSV desteklenir.</p>
 <div id="sources" class="sources primary-sources">
@@ -1150,6 +1167,9 @@ async function restoreArchive(){
   el('login-panel').hidden=true;
   el('app-shell').hidden=false;
   el('logout').hidden=false;
+  el('kullanicilar').hidden=!owner;
+  el('users-link').hidden=!owner;
+  if(owner) loadUsers().catch(error=>{el('users-status').textContent=error.message;});
   showArchive();
   if(selected.size) await run(false);
   else el('status').textContent='Henüz görüntülenecek rapor yok.';
@@ -1157,6 +1177,51 @@ async function restoreArchive(){
   if(error.status!==401){el('login-error').textContent=error.message;el('login-error').hidden=false;}
  }finally{setBusy(false);}
 }
+async function loadUsers(){
+ const {users}=await request('/api/users');
+ const list=el('users-list');
+ list.replaceChildren();
+ if(!users.length){
+  const item=document.createElement('li');
+  item.textContent='Henüz izleyici hesabı yok.';
+  list.append(item);
+ }
+ for(const username of users){
+  const item=document.createElement('li');
+  const name=document.createElement('span');
+  name.textContent=username+' · İzleyici';
+  const remove=document.createElement('button');
+  remove.type='button';
+  remove.className='secondary';
+  remove.textContent='Erişimi kaldır';
+  remove.setAttribute('aria-label',username+' erişimini kaldır');
+  remove.onclick=async()=>{
+   if(!confirm(username+' hesabının erişimi kaldırılsın mı?')) return;
+   remove.disabled=true;
+   try{
+    await request('/api/users',{method:'DELETE',body:JSON.stringify({username})});
+    await loadUsers();
+    el('users-status').textContent=username+' hesabının erişimi kaldırıldı.';
+   }catch(error){el('users-status').textContent=error.message;}
+   finally{remove.disabled=false;}
+  };
+  item.append(name,remove);
+  list.append(item);
+ }
+}
+el('users-form').onsubmit=async event=>{
+ event.preventDefault();
+ const username=el('viewer-name').value.trim(), password=el('viewer-password').value;
+ el('viewer-add').disabled=true;
+ try{
+  await request('/api/users',{method:'POST',body:JSON.stringify({username,password})});
+  event.currentTarget?.reset();
+  el('viewer-name').value='';
+  await loadUsers();
+  el('users-status').textContent=username+' izleyici olarak eklendi.';
+ }catch(error){el('users-status').textContent=error.message;}
+ finally{el('viewer-password').value='';el('viewer-add').disabled=false;}
+};
 async function readSource(file,name){
  const label=labels[name]??'Çok sayfalı Excel';
  el('status').textContent=label+' okunuyor…';
