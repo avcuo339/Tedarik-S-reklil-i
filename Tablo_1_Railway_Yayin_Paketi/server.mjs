@@ -8,6 +8,12 @@ import {DatabaseSync} from 'node:sqlite';
 
 const {ADMIN_PASSWORD, SESSION_SECRET, RAILWAY_VOLUME_MOUNT_PATH, PORT='3000'}=process.env;
 const admin=process.env.ADMIN_USERNAME||'omer.avcu';
+const viewers=new Map(Object.entries(JSON.parse(process.env.VIEWER_ACCOUNTS||'{}')));
+for(const [name,password] of viewers){
+ if(!name||name!==name.trim()||name===admin||typeof password!=='string'||password.length<12){
+  throw Error('VIEWER_ACCOUNTS için benzersiz kullanıcı adları ve en az 12 karakterli şifreler gerekli.');
+ }
+}
 if(!ADMIN_PASSWORD||ADMIN_PASSWORD.length<12||!SESSION_SECRET||SESSION_SECRET.length<32){
  throw Error('ADMIN_PASSWORD (en az 12 karakter) ve SESSION_SECRET (en az 32 karakter) gerekli.');
 }
@@ -23,17 +29,20 @@ const html=readFileSync(new URL('./index.html',import.meta.url));
 const sources=new Set(['workbook','Kesintiler','Trafolar','CRM','OSOS','Ihbar','Tum_Kesintiler','SCADA','Is_Emirleri','Loglar']);
 const active=(source,id)=>db.prepare('SELECT id FROM selected WHERE source=? AND id=?').get(source,id);
 const report=(source,id)=>db.prepare('SELECT * FROM reports WHERE source=? AND id=?').get(source,id);
-const published=()=>Boolean(db.prepare("SELECT 1 FROM settings WHERE name='published'").get());
 const select=db.prepare('INSERT INTO selected VALUES (?,?) ON CONFLICT(source) DO UPDATE SET id=excluded.id');
 const removeSelection=db.prepare('DELETE FROM selected WHERE source=?');
 const same=(a,b)=>timingSafeEqual(createHash('sha256').update(a).digest(),createHash('sha256').update(b).digest());
-const sign=value=>createHmac('sha256',SESSION_SECRET).update(value).update('\0').update(ADMIN_PASSWORD).digest('base64url');
+const passwordFor=name=>name===admin?ADMIN_PASSWORD:viewers.get(name);
+const sign=(value,password)=>createHmac('sha256',SESSION_SECRET).update(value).update('\0').update(password).digest('base64url');
 const cookieValue=(req)=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith('tablo_session='))?.slice(14);
-function isOwner(req){
+function accountFor(req){
  const token=cookieValue(req);
- if(!token) return false;
- const [expiry,tag,...extra]=token.split('.');
- return !extra.length&&Boolean(tag)&&/^\d+$/.test(expiry)&&Number(expiry)>Date.now()&&same(tag,sign(expiry));
+ if(!token) return null;
+ const [encoded,expiry,tag,...extra]=token.split('.');
+ if(extra.length||!tag||!/^\d+$/.test(expiry)||Number(expiry)<=Date.now()) return null;
+ const name=Buffer.from(encoded,'base64url').toString('utf8');
+ const password=passwordFor(name);
+ return password&&same(tag,sign(encoded+'.'+expiry,password))?name:null;
 }
 const cookie=(value,age)=>`tablo_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${process.env.RAILWAY_ENVIRONMENT ? '; Secure' : ''}`;
 const json=(res,status,body)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
@@ -55,37 +64,32 @@ async function api(req,res,path){
   if(attempts>=20) return json(res,429,{error:'Çok fazla giriş denemesi. Bir dakika sonra tekrar deneyin.'});
   attempts++;
   const {username,password}=await body(req);
-  if(typeof username!=='string'||typeof password!=='string'||!same(username,admin)||!same(password,ADMIN_PASSWORD)){
+  const expected=typeof username==='string'?passwordFor(username):undefined;
+  if(!expected||typeof password!=='string'||!same(password,expected)){
    return json(res,401,{error:'Kullanıcı adı veya şifre hatalı.'});
   }
   attempts=0;
   const expiry=String(Date.now()+8*60*60*1000);
-  res.setHeader('Set-Cookie',cookie(expiry+'.'+sign(expiry),28800));
+  const value=Buffer.from(username).toString('base64url')+'.'+expiry;
+  res.setHeader('Set-Cookie',cookie(value+'.'+sign(value,expected),28800));
   return json(res,200,{ok:true});
  }
  if(path==='/api/logout'&&req.method==='POST'){
   res.setHeader('Set-Cookie',cookie('',0));
   return json(res,200,{ok:true});
  }
- const owner=isOwner(req);
+ const account=accountFor(req);
+ if(!account) return json(res,401,{error:'Paneli görüntülemek için giriş yapın.'});
+ const owner=account===admin;
  if(path==='/api/archive'&&req.method==='GET'){
-  const visible=published();
-  const selected=owner||visible?db.prepare('SELECT source,id FROM selected').all().map(({source,id})=>[source,id]):[];
+  const selected=db.prepare('SELECT source,id FROM selected').all().map(({source,id})=>[source,id]);
   const entries=owner?db.prepare('SELECT * FROM reports ORDER BY savedAt DESC').all():selected.map(([source,id])=>report(source,id));
-  return json(res,200,{owner,published:visible,selected,entries:entries.filter(Boolean).map(({name,...row})=>({...row,file:{name}}))});
+  return json(res,200,{owner,selected,entries:entries.filter(Boolean).map(({name,...row})=>({...row,file:{name}}))});
  }
  const [, , , source, action, id]=path.split('/');
- if(path==='/api/archive/publication'&&req.method==='PUT'){
-  if(!owner) return json(res,403,{error:'Bu işlem yöneticiye açık.'});
-  const {enabled}=await body(req);
-  if(typeof enabled!=='boolean') return json(res,400,{error:'Geçersiz yayın ayarı.'});
-  if(enabled) db.prepare("INSERT OR IGNORE INTO settings VALUES ('published','1')").run();
-  else db.prepare("DELETE FROM settings WHERE name='published'").run();
-  return json(res,200,{published:enabled});
- }
  if(!path.startsWith('/api/archive/')||!sources.has(source)) return json(res,404,{error:'İşlem bulunamadı.'});
  if(req.method==='GET'&&action==='file'){
-  if((!owner&&(!published()||!active(source,id??'')))||!report(source,id??'')) return json(res,404,{error:'Rapor bulunamadı.'});
+  if((!owner&&!active(source,id??''))||!report(source,id??'')) return json(res,404,{error:'Rapor bulunamadı.'});
   res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment'});
   await pipeline(createReadStream(join(folder,id)),res);
   return;
