@@ -131,7 +131,6 @@ tbody tr:hover{background:#19273c}
 .daily-chart [data-series="crm"]{background:#62d2bd}
 .daily-chart [data-series="osos"]{background:#82aaff}
 .daily-chart [data-series="scada"]{background:#ffc76c}
-.daily-chart [data-series="other"]{background:#d29cfa}
 .daily-chart [data-series="tablo"],.daily-chart [data-series="all"],.daily-chart [data-series="zero"]{background:var(--accent)}
 @media(max-width:480px){.daily-chart-row{grid-template-columns:1fr auto;gap:.25rem .7rem}.daily-chart-track{grid-column:1/-1;grid-row:2}.daily-chart-value{grid-column:2;grid-row:1}}
 .daily-sort-icon{display:inline-block;margin-inline-start:.3rem;min-width:.75em;color:var(--muted)}
@@ -1176,11 +1175,11 @@ function mountDaily(el,nf){
  }
  el('daily-detail-prev').onclick=()=>{detailPage--;renderDetail();};
  el('daily-detail-next').onclick=()=>{detailPage++;renderDetail();};
- function renderChart(groups){
+ function renderChart(regions){
   const metric=chartMetric.value;
   const isNotice=metric==='notices';
-  const seriesLabels={crm:'CRM',osos:'OSOS',scada:'SCADA',other:'Diğer / kaynak boş'};
-  const rows=[...groups.values()].filter(row=>row.counts[metric]>0)
+  const seriesLabels={crm:'CRM',osos:'OSOS',scada:'SCADA'};
+  const rows=regions.filter(row=>row.counts[metric]>0)
    .sort((a,b)=>b.counts[metric]-a.counts[metric] || collator.compare(a.columns.join(' / '),b.columns.join(' / ')));
   const series=isNotice ? Object.keys(seriesLabels).filter(key=>rows.some(row=>row.counts[key])) : [metric];
   const legend=el('daily-chart-legend');
@@ -1273,7 +1272,6 @@ function mountDaily(el,nf){
    bucket.entries.push(entry);
    for(const metric of metrics) bucket.counts[metric]++;
   }
-  renderChart(groups);
   const metricText=(counts,key,i)=>Object.hasOwn(index?.invalid??{},bySource[i]) ? nf.format(counts[key]) : '—';
   fields.forEach((key,i)=>{
    const value=metricText(total,key,i);
@@ -1303,6 +1301,7 @@ function mountDaily(el,nf){
    counts:{...counts,notices:counts.crm+counts.osos+counts.scada},
    entries:regional.filter(({item})=>item.metric!=='notices' || sources.includes(item.kind))
   })).filter(row=>row.entries.length);
+  renderChart(tableRows);
   el('daily-table').hidden=!tableRows.length;
   const sorted=tableRows.sort((a,b)=>{
    const difference=column>=0 ? collator.compare(a.columns[column],b.columns[column]) : a.counts[sortKey]-b.counts[sortKey];
