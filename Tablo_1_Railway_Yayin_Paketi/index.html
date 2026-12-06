@@ -118,6 +118,12 @@ tbody tr:hover{background:#19273c}
 #daily-table td{font-variant-numeric:tabular-nums}
 #daily-table td:nth-last-child(-n+8),#daily-table th:nth-last-child(-n+8){text-align:right}
 .daily-method,#daily-notes{font-size:.85rem;margin-top:.8rem}
+.daily-detail-button{padding:0;color:var(--blue);background:transparent;font:inherit;text-align:inherit;text-decoration:underline;text-underline-offset:.17em}
+.daily-detail-button:hover{color:var(--accent)}
+#daily-detail{width:min(96vw,78rem);max-width:none;max-height:86vh;padding:1.1rem;border:1px solid var(--line);border-radius:.8rem;background:var(--surface);color:var(--ink)}
+#daily-detail::backdrop{background:#070d17cc}
+.daily-detail-head{display:flex;justify-content:space-between;align-items:start;gap:.75rem;margin-bottom:.65rem}
+#daily-detail table{min-width:66rem}
 </style>
 <section class="login-panel" id="login-panel" aria-labelledby="login-title">
 <h1 id="login-title">Tablo-1 Kontrol Paneli</h1>
@@ -199,6 +205,7 @@ tbody tr:hover{background:#19273c}
 </section>
 <section class="panel" aria-labelledby="daily-region-title">
 <h2 id="daily-region-title">Bölge kırılımı</h2>
+<p>Detay için bir sayıya veya bölge adına tıklayın.</p>
 <p id="daily-status" role="status"></p>
 <div class="table" id="daily-table" role="region" aria-label="Günlük sayılar tablosu" tabindex="0" hidden>
 <table><thead><tr><th scope="col">İl</th><th scope="col" id="daily-district-heading">İlçe</th><th scope="col" id="daily-office-heading">Sorumlu işletme</th><th scope="col">Bildirim</th><th scope="col">CRM</th><th scope="col">OSOS</th><th scope="col">SCADA</th><th scope="col">Diğer</th><th scope="col">Tablo-1</th><th scope="col">Tüm Kesintiler</th><th scope="col">Sıfır abone</th></tr></thead><tbody id="daily-rows"></tbody></table>
@@ -206,6 +213,20 @@ tbody tr:hover{background:#19273c}
 <p id="daily-notes"></p>
 <p class="daily-method">Bildirimler oluşturulma gününe, kesintiler başlangıç gününe göre sayılır. Sıfır abone sayısı Tüm Kesintiler raporundan alınır.</p>
 </section>
+<dialog id="daily-detail" aria-labelledby="daily-detail-title">
+<div class="daily-detail-head">
+<div><h2 id="daily-detail-title"></h2><p id="daily-detail-context"></p></div>
+<form method="dialog"><button type="submit" class="secondary" autofocus>Kapat</button></form>
+</div>
+<div class="table" tabindex="0" role="region" aria-label="Seçilen kayıtların detayları">
+<table><thead><tr><th scope="col">Kaynak</th><th scope="col">Kayıt no</th><th scope="col">Kesinti no</th><th scope="col">Başlangıç / Oluşturulma</th><th scope="col">Bitiş</th><th scope="col">Abone sayısı</th><th scope="col">İl</th><th scope="col">İlçe</th><th scope="col">Sorumlu işletme</th><th scope="col">Rapor satırı</th></tr></thead><tbody id="daily-detail-rows"></tbody></table>
+</div>
+<div class="pagination" id="daily-detail-pages" hidden>
+<button type="button" class="secondary" id="daily-detail-prev">Önceki</button>
+<span id="daily-detail-page" aria-live="polite"></span>
+<button type="button" class="secondary" id="daily-detail-next">Sonraki</button>
+</div>
+</dialog>
 </main>
 </div><script>
 const files = (()=>{
@@ -325,7 +346,7 @@ function worksheetRows(xml,shared,source){
  const rows=[];
  const projection={
   Ihbar:[...schemas.Ihbar.split(' '),'transformer_code','fault_neighborhood','crm_description','fault_city','fault_district'],
-  Tum_Kesintiler:[...schemas.Tum_Kesintiler.split(' '),'parent_outage_id_tablo_1_kesinti','parent_outage_id','step_kademe','step','started_at_baslangic','started_at','outage_city','outage_district'],
+  Tum_Kesintiler:[...schemas.Tum_Kesintiler.split(' '),'parent_outage_id_tablo_1_kesinti','parent_outage_id','step_kademe','step','started_at_baslangic','started_at','outage_city','outage_district','ended_at_bitis','ended_at'],
   Trafolar:[...schemas.Trafolar.split(' '),'trafo_no','trafo_adi','trafo_merkezi_kodu','trafo_mahalle','kesinti_baslangic_tarihi','kesinti_bitis_tarihi']
  }[source];
  let selected;
@@ -380,7 +401,7 @@ function records(name, rows, date1904){
  const noticeFields=['transformer_code','fault_neighborhood','crm_description','fault_city','fault_district'].map(field=>[field,headers.indexOf(field)]);
  const parentIndex=headers.findIndex(h=>h==='parent_outage_id' || h==='parent_outage_id_tablo_1_kesinti');
  const stageIndex=headers.findIndex(h=>h==='step' || h==='step_kademe');
- const fullOutageFields=['started_at_baslangic','started_at','outage_city','outage_district'].map(field=>headers.indexOf(field));
+ const fullOutageFields=['started_at_baslangic','started_at','outage_city','outage_district','ended_at_bitis','ended_at'].map(field=>headers.indexOf(field));
  const locationFields=['il','ilce'].map(field=>[field,headers.indexOf(field)]);
  return nonempty.map(row=>{
   const record=Object.fromEntries(fields.map((field,i)=>[field,String(row[indices[i]]??'').trim()]));
@@ -405,9 +426,10 @@ function records(name, rows, date1904){
    for(const [field,column] of locationFields) if(column>=0) record[field]=String(row[column]??'').trim();
   }
   if(name==='Tum_Kesintiler'){
-   const [started,alternate,city,district]=fullOutageFields.map(column=>String(row[column]??'').trim());
-   const time=started||alternate;
-   record.daily_started_at=date1904 && /^\d+(\.\d+)?$/.test(time) ? String(+time+1462) : time;
+   const [started,alternate,city,district,ended,alternateEnd]=fullOutageFields.map(column=>String(row[column]??'').trim());
+   const dailyDate=value=>date1904 && /^\d+(\.\d+)?$/.test(value) ? String(+value+1462) : value;
+   record.daily_started_at=dailyDate(started||alternate);
+   record.daily_ended_at=dailyDate(ended||alternateEnd);
    record.outage_city=city;
    record.outage_district=district;
    record.parent_id=String(row[parentIndex]??'').trim();
@@ -950,7 +972,12 @@ function createDailyIndex(data){
       (previous.time===time && previous.place.filter(Boolean).length>=place.filter(Boolean).length))) continue;
    const kind=fold(row.source_code);
    const zero=/^0+(?:[.,]0+)?$/.test(row.total_customer_count??'');
-   items.set(key,{time,place,metric,kind,zero});
+   const recordNo=id(row.id);
+   const outageNo=name==='Kesintiler' ? key : id(row.outage_id || row.parent_id);
+   const end=date(row.bitis || row.daily_ended_at || row.ended_at);
+   const customers=row.total_customer_count ?? row.abone_sayisi;
+   items.set(key,{time,place,metric,kind,zero,recordNo,outageNo,end,customers,
+    source:row.source_code,rowNumber:row.rapor_satiri});
   }
   if(name==='Kesintiler'){
    for(const [key,item] of items) outagePlaces.set(key,item.place);
@@ -975,37 +1002,108 @@ function mountDaily(el,nf){
  const groupInput=el('daily-group');
  const status=el('daily-status');
  let index, districts=new Map(), mappingState='';
- function count(counts,item){
-  counts[item.metric]++;
-  if(item.metric==='notices') counts[sources.includes(item.kind)?item.kind:'other']++;
-  if(item.metric==='all' && item.zero) counts.zero++;
+ const detail=el('daily-detail');
+ const detailPageSize=50;
+ let detailRows=[], detailPage=0;
+ const labels={
+  notices:'Toplam bildirim',crm:'CRM bildirimleri',osos:'OSOS bildirimleri',scada:'SCADA bildirimleri',
+  other:'Diğer bildirimler',tablo:'Tablo-1 kesintileri',all:'Tüm Kesintiler',zero:'Abone sayısı sıfır olan kesintiler'
+ };
+ function metricKeys(item){
+  if(item.metric==='notices') return ['notices',sources.includes(item.kind)?item.kind:'other'];
+  return item.metric==='all' && item.zero ? ['all','zero'] : [item.metric];
  }
+ const stamp=time=>{
+  if(!Number.isFinite(time)) return '—';
+  const iso=new Date(time).toISOString();
+  return iso.slice(0,10).split('-').reverse().join('.')+' '+iso.slice(11,19);
+ };
+ function renderDetail(){
+  const body=el('daily-detail-rows');
+  body.replaceChildren();
+  const pages=Math.ceil(detailRows.length/detailPageSize);
+  const start=detailPage*detailPageSize;
+  for(const {item,place} of detailRows.slice(start,start+detailPageSize)){
+   const source=item.metric==='notices' ? item.source || 'Kaynak boş' : labels[item.metric];
+   const row=body.insertRow();
+   for(const value of [source,item.recordNo,item.outageNo,stamp(item.time),stamp(item.end),
+    item.customers,...place,item.rowNumber]) row.insertCell().textContent=value ?? '—';
+   for(const cell of row.cells) if(cell.textContent==='') cell.textContent='—';
+  }
+  el('daily-detail-pages').hidden=pages<2;
+  el('daily-detail-page').textContent=(detailPage+1)+' / '+pages+' sayfa';
+  el('daily-detail-prev').disabled=detailPage===0;
+  el('daily-detail-next').disabled=detailPage+1>=pages;
+ }
+ function showDetail(label,entries,region){
+  detailRows=[...entries].sort((a,b)=>a.item.time-b.item.time);
+  detailPage=0;
+  el('daily-detail-title').textContent=label;
+  el('daily-detail-context').textContent=[dayInput.value.split('-').reverse().join('.'),region,nf.format(detailRows.length)+' kayıt'].join(' · ');
+  renderDetail();
+  detail.showModal();
+ }
+ function detailButton(target,text,label,entries,region,key){
+  target.textContent=text;
+  if(!entries.length || text==='—') return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='daily-detail-button';
+  button.textContent=text;
+  button.setAttribute('aria-label',label+' · '+region+' · Detayı aç');
+  button.onclick=()=>showDetail(label,key?entries.filter(entry=>metricKeys(entry.item).includes(key)):entries,region);
+  target.replaceChildren(button);
+ }
+ el('daily-detail-prev').onclick=()=>{detailPage--;renderDetail();};
+ el('daily-detail-next').onclick=()=>{detailPage++;renderDetail();};
  function render(){
   const total=counters();
   const groups=new Map();
+  const entries=[];
   const group=groupInput.value;
   const rows=index?.byDay.get(dayInput.value)??[];
   for(const item of rows){
-   count(total,item);
+   const metrics=metricKeys(item);
+   for(const key of metrics) total[key]++;
    const [city,district]=item.place;
    const result=districts.get(matchKey(city,district));
    const place=[result?.[0]||city||'İl belirtilmemiş',result?.[1]||district||'İlçe belirtilmemiş',result?.[2]||'Eşleşme yok'];
    const columns=group==='city' ? place.slice(0,1) : group==='office' ? [place[0],place[2]] : place;
    const key=JSON.stringify(columns.map(fold));
-   if(!groups.has(key)) groups.set(key,{columns,counts:counters()});
-   count(groups.get(key).counts,item);
+   if(!groups.has(key)) groups.set(key,{columns,counts:counters(),entries:[]});
+   const bucket=groups.get(key);
+   const entry={item,place};
+   entries.push(entry);
+   bucket.entries.push(entry);
+   for(const metric of metrics) bucket.counts[metric]++;
   }
   const metricText=(counts,key,i)=>Object.hasOwn(index?.invalid??{},bySource[i]) ? nf.format(counts[key]) : '—';
-  fields.forEach((key,i)=>{el('daily-'+key).textContent=metricText(total,key,i);});
+  fields.forEach((key,i)=>{
+   const value=metricText(total,key,i);
+   const target=el('daily-'+key);
+   if(total[key]) detailButton(target,value,labels[key],entries,'Tüm bölgeler',key);
+   else target.textContent=value;
+  });
   el('daily-table').hidden=!rows.length;
   el('daily-district-heading').hidden=group!=='district';
   el('daily-office-heading').hidden=group==='city';
   const body=el('daily-rows');
   body.replaceChildren();
   const sorted=[...groups.values()].sort((a,b)=>a.columns.join(' / ').localeCompare(b.columns.join(' / '),'tr'));
-  for(const {columns,counts} of sorted){
+  for(const {columns,counts,entries:regional} of sorted){
    const row=body.insertRow();
-   for(const value of [...columns,...fields.map((key,i)=>metricText(counts,key,i))]) row.insertCell().textContent=value;
+   const region=columns.join(' / ');
+   columns.forEach((value,i)=>{
+    const cell=row.insertCell();
+    if(i===0) detailButton(cell,value,'Bölgedeki kayıtlar',regional,region);
+    else cell.textContent=value;
+   });
+   fields.forEach((key,i)=>{
+    const cell=row.insertCell();
+    const value=metricText(counts,key,i);
+    if(counts[key]) detailButton(cell,value,labels[key],regional,region,key);
+    else cell.textContent=value;
+   });
   }
   status.textContent=!index ? 'Arşivde seçili raporlar okunduğunda günlük sonuçlar burada görünür.'
    : !rows.length ? 'Seçilen gün için kayıt bulunamadı.' : '';
@@ -1040,6 +1138,8 @@ function mountDaily(el,nf){
  navigate();
  return {
   update(data){
+   if(detail.open) detail.close();
+   detailRows=[];
    index=data ? createDailyIndex(data) : undefined;
    if(index?.byDay.size && !dayInput.value) dayInput.value=[...index.byDay.keys()].sort().at(-1);
    render();
