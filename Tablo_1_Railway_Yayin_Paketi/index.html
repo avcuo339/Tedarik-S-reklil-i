@@ -157,11 +157,14 @@ tbody tr:hover{background:#19273c}
 #daily-detail{width:min(96vw,78rem);max-width:none;max-height:86vh;padding:1.1rem;border:1px solid var(--line);border-radius:.8rem;background:var(--surface);color:var(--ink)}
 #daily-detail::backdrop{background:#070d17cc}
 .daily-detail-head{display:flex;justify-content:space-between;align-items:start;gap:.75rem;margin-bottom:.65rem}
+#daily-detail .table{container-type:inline-size}
 #daily-detail table{min-width:66rem}
 #daily-detail .daily-record-extra td{padding:.6rem .7rem 1rem;text-align:left;background:var(--field)}
-#daily-detail dl{width:min(100%,87vw);display:grid;gap:.6rem 1rem;margin:0}
+#daily-detail dl{width:min(100%,87vw);width:min(100%,calc(100cqw - 1.4rem));position:sticky;left:.7rem;display:grid;gap:.6rem 1rem;margin:0}
 #daily-detail .daily-comments{grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
 #daily-detail .daily-outage-details{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+#daily-detail .daily-outage-details > :first-child{grid-column:1/-1}
+#daily-detail .daily-outage-details > :first-child dd{font-weight:650}
 #daily-detail dt{font-size:.8rem;color:var(--muted);font-weight:650}
 #daily-detail dd{margin:.2rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
@@ -1087,7 +1090,7 @@ function createDailyIndex(data){
     team:directTeam || linkedTeam,
     teamFromWorkorder:!directTeam && Boolean(linkedTeam)
    } : {
-    asset:row.unsur || row.outage_component_name || parent?.asset,
+    asset:name==='Kesintiler' ? row.unsur : row.outage_component_name,
     assetType:row.unsur_tipi || row.network_element_type || row.component_type || parent?.assetType,
     reason:row.kesinti_nedeni || parent?.reason || row.reason_code,
     cause:row.kesinti_sebebi || parent?.cause || row.cause_code,
