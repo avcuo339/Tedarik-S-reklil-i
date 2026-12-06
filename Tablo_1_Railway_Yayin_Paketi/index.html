@@ -114,6 +114,26 @@ tbody tr:hover{background:#19273c}
 .daily-filters label{display:grid;gap:.4rem;font-size:.9rem;flex:1 1 10rem;min-width:0}
 #daily-table .daily-sort{font:inherit;color:inherit;background:none;padding:0;text-align:inherit;white-space:nowrap}
 #daily-table .daily-sort:hover,#daily-table th[aria-sort] .daily-sort{color:var(--accent)}
+.daily-chart{margin-bottom:1rem}
+.daily-chart-head{display:flex;align-items:start;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.daily-chart-head label{display:grid;gap:.35rem;font-size:.82rem}
+.daily-chart-head select{min-width:12rem}
+.daily-chart-legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin:.6rem 0 .9rem;font-size:.83rem;color:var(--muted)}
+.daily-chart-legend span{display:flex;align-items:center;gap:.35rem}
+.daily-chart-legend i{display:inline-block;width:.65rem;height:.65rem;border-radius:2px}
+.daily-chart-bars{display:grid;gap:.3rem;max-height:29rem;overflow:auto;padding:.3rem}
+.daily-chart-row{width:100%;display:grid;grid-template-columns:minmax(8rem,1fr) minmax(4rem,2.6fr) auto;align-items:center;gap:.7rem;text-align:left;padding:.45rem .35rem;color:var(--ink);background:transparent;font-weight:500;border-radius:.35rem}
+.daily-chart-row:hover{background:var(--raised)}
+.daily-chart-name{font-size:.85rem;overflow-wrap:anywhere}
+.daily-chart-track{display:flex;height:.82rem;background:var(--field);border-radius:.22rem;overflow:hidden}
+.daily-chart-track span{flex-shrink:0}
+.daily-chart-value{text-align:right;min-width:3.6ch;font-variant-numeric:tabular-nums;font-size:.85rem}
+.daily-chart [data-series="crm"]{background:#62d2bd}
+.daily-chart [data-series="osos"]{background:#82aaff}
+.daily-chart [data-series="scada"]{background:#ffc76c}
+.daily-chart [data-series="other"]{background:#d29cfa}
+.daily-chart [data-series="tablo"],.daily-chart [data-series="all"],.daily-chart [data-series="zero"]{background:var(--accent)}
+@media(max-width:480px){.daily-chart-row{grid-template-columns:1fr auto;gap:.25rem .7rem}.daily-chart-track{grid-column:1/-1;grid-row:2}.daily-chart-value{grid-column:2;grid-row:1}}
 .daily-sort-icon{display:inline-block;margin-inline-start:.3rem;min-width:.75em;color:var(--muted)}
 #daily-table th[aria-sort] .daily-sort-icon{color:var(--accent)}
 .daily-filters input{padding:.55rem .65rem;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:.5rem}
@@ -215,6 +235,22 @@ tbody tr:hover{background:#19273c}
 <article><span>Tablo-1 kesintisi</span><strong id="daily-tablo">—</strong></article>
 <article><span>Tüm Kesintiler</span><strong id="daily-all">—</strong></article>
 <article><span>Abone sayısı sıfır</span><strong id="daily-zero">—</strong></article>
+</section>
+<section class="panel daily-chart" aria-labelledby="daily-chart-title">
+<div class="daily-chart-head">
+<div><h2 id="daily-chart-title">Bölgelere Göre Bildirim ve Kesinti Yoğunluğu</h2>
+<p>İlgili kayıtları açmak için bir çubuğa tıklayın.</p></div>
+<label>Gösterge
+<select id="daily-chart-metric">
+<option value="notices">Bildirimler</option>
+<option value="tablo">Tablo-1 kesintileri</option>
+<option value="all">Tüm Kesintiler</option>
+<option value="zero">Sıfır aboneli kesintiler</option>
+</select></label>
+</div>
+<div class="daily-chart-legend" id="daily-chart-legend" aria-label="Bildirim kaynakları" hidden></div>
+<p id="daily-chart-status" role="status"></p>
+<div class="daily-chart-bars" id="daily-chart-bars" role="region" aria-label="Bölgelere göre sıralı çubuklar" tabindex="0" hidden></div>
 </section>
 <section class="panel" aria-labelledby="daily-region-title">
 <h2 id="daily-region-title">Bölge kırılımı</h2>
@@ -1064,6 +1100,7 @@ function mountDaily(el,nf){
  let index, districts=new Map(), mappingState='';
  const detail=el('daily-detail');
  const detailPageSize=50;
+ const chartMetric=el('daily-chart-metric');
  let detailRows=[], detailPage=0;
  const labels={
   notices:'Toplam bildirim',crm:'CRM bildirimleri',osos:'OSOS bildirimleri',scada:'SCADA bildirimleri',
@@ -1139,6 +1176,64 @@ function mountDaily(el,nf){
  }
  el('daily-detail-prev').onclick=()=>{detailPage--;renderDetail();};
  el('daily-detail-next').onclick=()=>{detailPage++;renderDetail();};
+ function renderChart(groups){
+  const metric=chartMetric.value;
+  const isNotice=metric==='notices';
+  const seriesLabels={crm:'CRM',osos:'OSOS',scada:'SCADA',other:'Diğer / kaynak boş'};
+  const rows=[...groups.values()].filter(row=>row.counts[metric]>0)
+   .sort((a,b)=>b.counts[metric]-a.counts[metric] || collator.compare(a.columns.join(' / '),b.columns.join(' / ')));
+  const series=isNotice ? Object.keys(seriesLabels).filter(key=>rows.some(row=>row.counts[key])) : [metric];
+  const legend=el('daily-chart-legend');
+  const bars=el('daily-chart-bars');
+  legend.replaceChildren();
+  bars.replaceChildren();
+  legend.hidden=!isNotice || !rows.length;
+  bars.hidden=!rows.length;
+  el('daily-chart-status').textContent=!index ? 'Raporlar okunduğunda grafik burada görünür.'
+   : !rows.length ? 'Seçilen filtre ve gösterge için kayıt bulunamadı.' : '';
+  if(!rows.length) return;
+  if(isNotice){
+   for(const key of series){
+    const item=document.createElement('span');
+    const swatch=document.createElement('i');
+    swatch.dataset.series=key;
+    swatch.setAttribute('aria-hidden','true');
+    item.append(swatch,seriesLabels[key]);
+    legend.append(item);
+   }
+  }
+  const max=rows[0].counts[metric];
+  for(const {columns,counts,entries} of rows){
+   const region=columns.join(' / ');
+   const value=nf.format(counts[metric]);
+   const breakdown=isNotice ? series.map(key=>seriesLabels[key]+' '+nf.format(counts[key])) : [];
+   const row=document.createElement('button');
+   row.type='button';
+   row.className='daily-chart-row';
+   const summary=[region,labels[metric]+' '+value,...breakdown].join(' · ');
+   row.title=summary;
+   row.setAttribute('aria-label',summary+' · Detayı aç');
+   row.onclick=()=>showDetail(labels[metric],entries.filter(entry=>metricKeys(entry.item).includes(metric)),region);
+   const name=document.createElement('span');
+   name.className='daily-chart-name';
+   name.textContent=region;
+   const track=document.createElement('span');
+   track.className='daily-chart-track';
+   track.setAttribute('aria-hidden','true');
+   for(const key of series){
+    if(!counts[key]) continue;
+    const segment=document.createElement('span');
+    segment.dataset.series=key;
+    segment.style.width=(100*counts[key]/max)+'%';
+    track.append(segment);
+   }
+   const number=document.createElement('strong');
+   number.className='daily-chart-value';
+   number.textContent=value;
+   row.append(name,track,number);
+   bars.append(row);
+  }
+ }
  function resolvePlace([city,district]){
   const match=districts.get(matchKey(city,district));
   return [match?.[0]||city||'İl belirtilmemiş',match?.[1]||district||'İlçe belirtilmemiş',match?.[2]||'Eşleşme yok'];
@@ -1178,6 +1273,7 @@ function mountDaily(el,nf){
    bucket.entries.push(entry);
    for(const metric of metrics) bucket.counts[metric]++;
   }
+  renderChart(groups);
   const metricText=(counts,key,i)=>Object.hasOwn(index?.invalid??{},bySource[i]) ? nf.format(counts[key]) : '—';
   fields.forEach((key,i)=>{
    const value=metricText(total,key,i);
@@ -1259,7 +1355,7 @@ function mountDaily(el,nf){
    render();
   };
  }
- for(const filter of [dayInput,groupInput,...geoFilters]) filter.onchange=render;
+ for(const filter of [dayInput,groupInput,chartMetric,...geoFilters]) filter.onchange=render;
  window.addEventListener('hashchange',navigate);
  navigate();
  return {
