@@ -124,6 +124,12 @@ tbody tr:hover{background:#19273c}
 #daily-detail::backdrop{background:#070d17cc}
 .daily-detail-head{display:flex;justify-content:space-between;align-items:start;gap:.75rem;margin-bottom:.65rem}
 #daily-detail table{min-width:66rem}
+#daily-detail .daily-record-extra td{padding:.6rem .7rem 1rem;text-align:left;background:var(--field)}
+#daily-detail dl{width:min(100%,87vw);display:grid;gap:.6rem 1rem;margin:0}
+#daily-detail .daily-comments{grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+#daily-detail .daily-outage-details{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+#daily-detail dt{font-size:.8rem;color:var(--muted);font-weight:650}
+#daily-detail dd{margin:.2rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <section class="login-panel" id="login-panel" aria-labelledby="login-title">
 <h1 id="login-title">Tablo-1 Kontrol Paneli</h1>
@@ -342,11 +348,13 @@ function sharedStrings(fragment){
  }
  return output;
 }
+const teamDescriptionFields=['ekip_aciklamasi','tablet_aciklama','tablet_aciklamasi','workorder_description','work_order_description'];
+const fullOutageDetailFields=['outage_component_name','network_element_type','component_type','reason_code','cause_code','bildirime_gore','bildirim_durumu','bildirim_turu','workorder_description'];
 function worksheetRows(xml,shared,source){
  const rows=[];
  const projection={
-  Ihbar:[...schemas.Ihbar.split(' '),'transformer_code','fault_neighborhood','crm_description','fault_city','fault_district'],
-  Tum_Kesintiler:[...schemas.Tum_Kesintiler.split(' '),'parent_outage_id_tablo_1_kesinti','parent_outage_id','step_kademe','step','started_at_baslangic','started_at','outage_city','outage_district','ended_at_bitis','ended_at'],
+  Ihbar:[...schemas.Ihbar.split(' '),'transformer_code','fault_neighborhood','crm_description','fault_city','fault_district',...teamDescriptionFields],
+  Tum_Kesintiler:[...schemas.Tum_Kesintiler.split(' '),'parent_outage_id_tablo_1_kesinti','parent_outage_id','step_kademe','step','started_at_baslangic','started_at','outage_city','outage_district','ended_at_bitis','ended_at',...fullOutageDetailFields],
   Trafolar:[...schemas.Trafolar.split(' '),'trafo_no','trafo_adi','trafo_merkezi_kodu','trafo_mahalle','kesinti_baslangic_tarihi','kesinti_bitis_tarihi']
  }[source];
  let selected;
@@ -398,11 +406,12 @@ function records(name, rows, date1904){
  const missing=required.filter(field=>!headers.includes(field));
  if(missing.length) throw Error(name+' sayfasında eksik sütunlar: '+missing.join(', '));
  const indices=inputFields.map(field=>headers.indexOf(field));
- const noticeFields=['transformer_code','fault_neighborhood','crm_description','fault_city','fault_district'].map(field=>[field,headers.indexOf(field)]);
+ const noticeFields=['transformer_code','fault_neighborhood','crm_description','fault_city','fault_district',...teamDescriptionFields].map(field=>[field,headers.indexOf(field)]);
  const parentIndex=headers.findIndex(h=>h==='parent_outage_id' || h==='parent_outage_id_tablo_1_kesinti');
  const stageIndex=headers.findIndex(h=>h==='step' || h==='step_kademe');
  const fullOutageFields=['started_at_baslangic','started_at','outage_city','outage_district','ended_at_bitis','ended_at'].map(field=>headers.indexOf(field));
- const locationFields=['il','ilce'].map(field=>[field,headers.indexOf(field)]);
+ const outageDetailFields=fullOutageDetailFields.map(field=>[field,headers.indexOf(field)]);
+ const locationFields=['il','ilce','unsur','unsur_tipi'].map(field=>[field,headers.indexOf(field)]);
  return nonempty.map(row=>{
   const record=Object.fromEntries(fields.map((field,i)=>[field,String(row[indices[i]]??'').trim()]));
   record.rapor_satiri=row.reportRow;
@@ -430,6 +439,7 @@ function records(name, rows, date1904){
    const dailyDate=value=>date1904 && /^\d+(\.\d+)?$/.test(value) ? String(+value+1462) : value;
    record.daily_started_at=dailyDate(started||alternate);
    record.daily_ended_at=dailyDate(ended||alternateEnd);
+   for(const [field,column] of outageDetailFields) if(column>=0) record[field]=String(row[column]??'').trim();
    record.outage_city=city;
    record.outage_district=district;
    record.parent_id=String(row[parentIndex]??'').trim();
@@ -460,7 +470,7 @@ async function loadFile(file, source){
  return result;
 }
 
-return {schemas, fold, zipEntries, sharedStrings, worksheetRows, records, loadFile};
+return {schemas, fold, zipEntries, sharedStrings, worksheetRows, records, loadFile, teamDescriptionFields};
 })();
 const extra_controls = (()=>{
 const {fold} = files;
@@ -943,10 +953,21 @@ return {clearCharts, drawCharts};
 })();
 function createDailyIndex(data){
  const {date,id}=engine;
- const {fold}=files;
+ const {fold,teamDescriptionFields}=files;
  const byDay=new Map();
  const invalid={};
- const outagePlaces=new Map();
+ const outages=new Map();
+ const workorderNotes=new Map();
+ const parentWorkorderNotes=new Map();
+ function registerNote(notes,key,value){
+  if(!key||!value) return;
+  if(!notes.has(key)) notes.set(key,value);
+  else if(notes.get(key)!==value) notes.set(key,'');
+ }
+ for(const row of data.Tum_Kesintiler??[]){
+  registerNote(workorderNotes,id(row.id),row.workorder_description);
+  registerNote(parentWorkorderNotes,id(row.parent_id),row.workorder_description);
+ }
  const sources=[
   ['Kesintiler','tablo',row=>row.kesinti_no,row=>row.baslangic,row=>[row.il,row.ilce]],
   ['Tum_Kesintiler','all',row=>row.id,row=>row.daily_started_at,row=>[row.outage_city,row.outage_district]],
@@ -962,7 +983,7 @@ function createDailyIndex(data){
    if(!key || !Number.isFinite(time)){invalid[name]++;continue;}
    let place=getPlace(row);
    if(name==='Ihbar' && place.some(value=>!value)){
-    const linked=outagePlaces.get(id(row.outage_id));
+    const linked=outages.get(id(row.outage_id))?.place;
     if(linked && place.every((value,i)=>!value || fold(value)===fold(linked[i]))){
      place=place.map((value,i)=>value||linked[i]);
     }
@@ -976,11 +997,25 @@ function createDailyIndex(data){
    const outageNo=name==='Kesintiler' ? key : id(row.outage_id || row.parent_id);
    const end=date(row.bitis || row.daily_ended_at || row.ended_at);
    const customers=row.total_customer_count ?? row.abone_sayisi;
-   items.set(key,{time,place,metric,kind,zero,recordNo,outageNo,end,customers,
+   const parent=outages.get(outageNo)?.details;
+   const directTeam=name==='Ihbar' ? teamDescriptionFields.map(field=>row[field]).find(Boolean) : '';
+   const linkedTeam=name==='Ihbar' ? workorderNotes.get(outageNo) ?? parentWorkorderNotes.get(outageNo) : '';
+   const details=name==='Ihbar' ? {
+    citizen:kind==='crm' ? row.crm_description : '',
+    team:directTeam || linkedTeam,
+    teamFromWorkorder:!directTeam && Boolean(linkedTeam)
+   } : {
+    asset:row.unsur || row.outage_component_name || parent?.asset,
+    assetType:row.unsur_tipi || row.network_element_type || row.component_type || parent?.assetType,
+    reason:row.kesinti_nedeni || parent?.reason || row.reason_code,
+    cause:row.kesinti_sebebi || parent?.cause || row.cause_code,
+    noticeType:row.bildirim_durumu || row.bildirime_gore || row.bildirim_turu || parent?.noticeType
+   };
+   items.set(key,{time,place,metric,kind,zero,recordNo,outageNo,end,customers,details,
     source:row.source_code,rowNumber:row.rapor_satiri});
   }
   if(name==='Kesintiler'){
-   for(const [key,item] of items) outagePlaces.set(key,item.place);
+   for(const [key,item] of items) outages.set(key,item);
   }
   for(const item of items.values()){
    const day=new Date(item.time).toISOString().slice(0,10);
@@ -1029,6 +1064,29 @@ function mountDaily(el,nf){
    for(const value of [source,item.recordNo,item.outageNo,stamp(item.time),stamp(item.end),
     item.customers,...place,item.rowNumber]) row.insertCell().textContent=value ?? '—';
    for(const cell of row.cells) if(cell.textContent==='') cell.textContent='—';
+   const attributes=item.metric==='notices' ? [
+    ['Vatandaş açıklaması',item.details.citizen],
+    [item.details.teamFromWorkorder ? 'Ekip açıklaması (bağlı iş emri)' : 'Ekip açıklaması',item.details.team]
+   ] : [
+    ['Şebeke unsuru',item.details.asset],['Şebeke unsuru tipi',item.details.assetType],
+    ['Kesinti nedeni',item.details.reason],['Kesinti sebebi',item.details.cause],['Bildirim türü',item.details.noticeType]
+   ];
+   const extra=body.insertRow();
+   extra.className='daily-record-extra';
+   const cell=extra.insertCell();
+   cell.colSpan=row.cells.length;
+   const list=document.createElement('dl');
+   list.className=item.metric==='notices' ? 'daily-comments' : 'daily-outage-details';
+   for(const [label,value] of attributes){
+    const field=document.createElement('div');
+    const term=document.createElement('dt');
+    const text=document.createElement('dd');
+    term.textContent=label;
+    text.textContent=value || '—';
+    field.append(term,text);
+    list.append(field);
+   }
+   cell.append(list);
   }
   el('daily-detail-pages').hidden=pages<2;
   el('daily-detail-page').textContent=(detailPage+1)+' / '+pages+' sayfa';
