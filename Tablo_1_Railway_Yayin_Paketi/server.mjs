@@ -27,6 +27,57 @@ db.exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS viewer_accounts(name TEXT PRIMARY KEY, salt TEXT, digest TEXT);`);
 const html=readFileSync(new URL('./index.html',import.meta.url));
+const districts=[
+ ["DENİZLİ", "ACIPAYAM", "ACIPAYAM-TAVAS"],
+ ["DENİZLİ", "BEYAĞAÇ", "ACIPAYAM-TAVAS"],
+ ["DENİZLİ", "KALE", "ACIPAYAM-TAVAS"],
+ ["DENİZLİ", "SERİNHİSAR", "ACIPAYAM-TAVAS"],
+ ["DENİZLİ", "TAVAS", "ACIPAYAM-TAVAS"],
+ ["DENİZLİ", "ÇAMELİ", "ACIPAYAM-TAVAS"],
+ ["AYDIN", "EFELER", "AYDIN-MERKEZ"],
+ ["AYDIN", "GERMENCİK", "AYDIN-MERKEZ"],
+ ["AYDIN", "KOÇARLI", "AYDIN-MERKEZ"],
+ ["AYDIN", "KÖŞK", "AYDIN-MERKEZ"],
+ ["AYDIN", "İNCİRLİOVA", "AYDIN-MERKEZ"],
+ ["MUĞLA", "BODRUM", "BODRUM"],
+ ["AYDIN", "KARPUZLU", "ÇİNE"],
+ ["AYDIN", "ÇİNE", "ÇİNE"],
+ ["DENİZLİ", "BAKLAN", "ÇİVRİL-ÇAL-ÇARDAK"],
+ ["DENİZLİ", "BEKİLLİ", "ÇİVRİL-ÇAL-ÇARDAK"],
+ ["DENİZLİ", "BOZKURT", "ÇİVRİL-ÇAL-ÇARDAK"],
+ ["DENİZLİ", "ÇAL", "ÇİVRİL-ÇAL-ÇARDAK"],
+ ["DENİZLİ", "ÇARDAK", "ÇİVRİL-ÇAL-ÇARDAK"],
+ ["DENİZLİ", "ÇİVRİL", "ÇİVRİL-ÇAL-ÇARDAK"],
+ ["DENİZLİ", "HONAZ", "DENİZLİ-MERKEZ"],
+ ["DENİZLİ", "MERKEZEFENDİ", "DENİZLİ-MERKEZ"],
+ ["DENİZLİ", "PAMUKKALE", "DENİZLİ-MERKEZ"],
+ ["AYDIN", "DİDİM", "DİDİM"],
+ ["MUĞLA", "FETHİYE", "FETHİYE"],
+ ["MUĞLA", "SEYDİKEMER", "FETHİYE"],
+ ["AYDIN", "KUŞADASI", "KUŞADASI"],
+ ["MUĞLA", "DATÇA", "MARMARİS-DATÇA"],
+ ["MUĞLA", "MARMARİS", "MARMARİS-DATÇA"],
+ ["MUĞLA", "MİLAS", "MİLAS"],
+ ["MUĞLA", "KAVAKLIDERE", "MUĞLA-MERKEZ"],
+ ["MUĞLA", "MENTEŞE", "MUĞLA-MERKEZ"],
+ ["MUĞLA", "ULA", "MUĞLA-MERKEZ"],
+ ["MUĞLA", "YATAĞAN", "MUĞLA-MERKEZ"],
+ ["AYDIN", "BOZDOĞAN", "NAZİLLİ-KUYUCAK"],
+ ["AYDIN", "BUHARKENT", "NAZİLLİ-KUYUCAK"],
+ ["AYDIN", "KARACASU", "NAZİLLİ-KUYUCAK"],
+ ["AYDIN", "KUYUCAK", "NAZİLLİ-KUYUCAK"],
+ ["AYDIN", "NAZİLLİ", "NAZİLLİ-KUYUCAK"],
+ ["AYDIN", "SULTANHİSAR", "NAZİLLİ-KUYUCAK"],
+ ["AYDIN", "YENİPAZAR", "NAZİLLİ-KUYUCAK"],
+ ["MUĞLA", "DALAMAN", "ORTACA"],
+ ["MUĞLA", "KÖYCEĞİZ", "ORTACA"],
+ ["MUĞLA", "ORTACA", "ORTACA"],
+ ["DENİZLİ", "BABADAĞ", "SARAYKÖY-BULDAN"],
+ ["DENİZLİ", "BULDAN", "SARAYKÖY-BULDAN"],
+ ["DENİZLİ", "GÜNEY", "SARAYKÖY-BULDAN"],
+ ["DENİZLİ", "SARAYKÖY", "SARAYKÖY-BULDAN"],
+ ["AYDIN", "SÖKE", "SÖKE"]
+];
 const sources=new Set(['workbook','Kesintiler','Trafolar','CRM','OSOS','Ihbar','Tum_Kesintiler','SCADA','Is_Emirleri','Loglar']);
 const active=(source,id)=>db.prepare('SELECT id FROM selected WHERE source=? AND id=?').get(source,id);
 const report=(source,id)=>db.prepare('SELECT * FROM reports WHERE source=? AND id=?').get(source,id);
@@ -94,6 +145,7 @@ async function api(req,res,path){
  const account=accountFor(req);
  if(!account) return json(res,401,{error:'Paneli görüntülemek için giriş yapın.'});
  const owner=account===admin;
+ if(path==='/api/districts'&&req.method==='GET') return json(res,200,{districts});
  if(path==='/api/users'){
   if(!owner) return json(res,403,{error:'Bu işlem yalnızca yöneticiye açık.'});
   if(req.method==='GET'){

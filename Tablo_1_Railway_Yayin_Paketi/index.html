@@ -108,6 +108,16 @@ tbody tr:hover{background:#19273c}
 #users-form input{font:inherit;padding:.55rem;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:.5rem}
 #users-list{padding:0;list-style:none}
 #users-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding:.5rem 0;border-bottom:1px solid var(--line)}
+.rail nav a[aria-current="page"]{color:var(--ink);background:var(--raised);border-color:var(--line)}
+.shell:has(#daily-link[aria-current="page"]) .rail nav a:first-child:not(:hover){color:var(--muted);background:transparent;border-color:transparent}
+.daily-filters{display:flex;flex-wrap:wrap;gap:1rem 1.25rem}
+.daily-filters label{display:grid;gap:.4rem;font-size:.9rem}
+.daily-filters input{padding:.55rem .65rem;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:.5rem}
+.daily-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
+#daily-table{margin-top:.8rem}
+#daily-table td{font-variant-numeric:tabular-nums}
+#daily-table td:nth-last-child(-n+8),#daily-table th:nth-last-child(-n+8){text-align:right}
+.daily-method,#daily-notes{font-size:.85rem;margin-top:.8rem}
 </style>
 <section class="login-panel" id="login-panel" aria-labelledby="login-title">
 <h1 id="login-title">Tablo-1 Kontrol Paneli</h1>
@@ -120,7 +130,7 @@ tbody tr:hover{background:#19273c}
 </section>
 <div class="shell" id="app-shell" hidden>
 <aside class="rail"><div class="brand"><span class="mark" aria-hidden="true">ϟ</span><div>Sistem İşletme<small>Tablo-1 Denetimi</small></div></div>
-<nav aria-label="Panel bölümleri"><a href="#overview"><span aria-hidden="true">◫</span> Genel Bakış</a><a href="#kaynaklar"><span aria-hidden="true">▤</span> Veri Kaynakları</a><a href="#kontroller"><span aria-hidden="true">✓</span> Kontrol Özeti</a><a href="#results"><span aria-hidden="true">≡</span> Bulgular</a></nav>
+<nav aria-label="Panel bölümleri"><a href="#overview"><span aria-hidden="true">◫</span> Genel Bakış</a><a href="#kaynaklar"><span aria-hidden="true">▤</span> Veri Kaynakları</a><a href="#kontroller"><span aria-hidden="true">✓</span> Kontrol Özeti</a><a href="#results"><span aria-hidden="true">≡</span> Bulgular</a><a id="daily-link" href="#gunluk-izleme"><span aria-hidden="true">▦</span> Günlük İzleme</a></nav>
 <a class="template-link" download="TABLO_1_SABLONU.xlsx" href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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">Tablo-1 şablonunu indir</a>
 <a id="users-link" href="#kullanicilar" hidden>Kullanıcı Yönetimi</a>
 <button type="button" class="secondary" id="logout" hidden>Çıkış yap</button></aside>
@@ -166,7 +176,38 @@ tbody tr:hover{background:#19273c}
 <section class="panel results" id="results"><div class="results-head"><h2>Kontrol bulguları</h2><button class="secondary" id="download" disabled>CSV raporunu indir</button></div>
 <div class="filters"><input id="query" type="search" aria-label="Bulgularda ara" placeholder="Kesinti no, kayıt no veya tespit ara"><select id="category" aria-label="Kontrol başlığı"><option value="">Tüm kontrol başlıkları</option></select><select id="severity" aria-label="Bulgu seviyesi"><option value="">Tüm seviyeler</option><option>Veri hatası</option><option>Veri hatası adayı</option><option>İnceleme</option></select></div>
 <div class="table"><table><thead><tr><th>Kesinti no</th><th>Kontrol başlığı</th><th>Seviye</th><th>Tespit</th><th>Referans</th></tr></thead><tbody id="rows"></tbody></table></div><div id="pagination" class="pagination" hidden><button class="secondary" id="prev">Önceki</button><span id="page"></span><button class="secondary" id="next">Sonraki</button></div></section>
-</main></div><script>
+</main>
+<main id="gunluk-izleme" hidden>
+<section class="hero daily-hero">
+<div class="eyebrow">TEDARİK SÜREKLİLİĞİ</div>
+<h1>Günlük İzleme</h1>
+<p>Bildirimleri ve kesinti sayılarını seçtiğiniz gün için karşılaştırın.</p>
+</section>
+<section class="panel daily-filters" aria-label="Günlük izleme filtreleri">
+<label>Gün<input id="daily-day" type="date"></label>
+<label>Kırılım<select id="daily-group"><option value="district">İl / İlçe / Sorumlu işletme</option><option value="city">İl</option><option value="office">İl / Sorumlu işletme</option></select></label>
+</section>
+<section class="metrics daily-metrics" aria-label="Günlük toplamlar">
+<article><span>Toplam bildirim</span><strong id="daily-notices">—</strong></article>
+<article><span>CRM</span><strong id="daily-crm">—</strong></article>
+<article><span>OSOS</span><strong id="daily-osos">—</strong></article>
+<article><span>SCADA</span><strong id="daily-scada">—</strong></article>
+<article><span>Diğer / kaynak boş</span><strong id="daily-other">—</strong></article>
+<article><span>Tablo-1 kesintisi</span><strong id="daily-tablo">—</strong></article>
+<article><span>Tüm Kesintiler</span><strong id="daily-all">—</strong></article>
+<article><span>Abone sayısı sıfır</span><strong id="daily-zero">—</strong></article>
+</section>
+<section class="panel" aria-labelledby="daily-region-title">
+<h2 id="daily-region-title">Bölge kırılımı</h2>
+<p id="daily-status" role="status"></p>
+<div class="table" id="daily-table" role="region" aria-label="Günlük sayılar tablosu" tabindex="0" hidden>
+<table><thead><tr><th scope="col">İl</th><th scope="col" id="daily-district-heading">İlçe</th><th scope="col" id="daily-office-heading">Sorumlu işletme</th><th scope="col">Bildirim</th><th scope="col">CRM</th><th scope="col">OSOS</th><th scope="col">SCADA</th><th scope="col">Diğer</th><th scope="col">Tablo-1</th><th scope="col">Tüm Kesintiler</th><th scope="col">Sıfır abone</th></tr></thead><tbody id="daily-rows"></tbody></table>
+</div>
+<p id="daily-notes"></p>
+<p class="daily-method">Bildirimler oluşturulma gününe, kesintiler başlangıç gününe göre sayılır. Sıfır abone sayısı Tüm Kesintiler raporundan alınır.</p>
+</section>
+</main>
+</div><script>
 const files = (()=>{
 const schemas = {
  Kesintiler: 'kesinti_no baslangic bitis gerilim abone_sayisi isletme bildirim_durumu kesinti_kaynagi kesinti_nedeni kesinti_sebebi',
@@ -283,8 +324,8 @@ function sharedStrings(fragment){
 function worksheetRows(xml,shared,source){
  const rows=[];
  const projection={
-  Ihbar:[...schemas.Ihbar.split(' '),'transformer_code','fault_neighborhood','crm_description'],
-  Tum_Kesintiler:[...schemas.Tum_Kesintiler.split(' '),'parent_outage_id_tablo_1_kesinti','parent_outage_id','step_kademe','step'],
+  Ihbar:[...schemas.Ihbar.split(' '),'transformer_code','fault_neighborhood','crm_description','fault_city','fault_district'],
+  Tum_Kesintiler:[...schemas.Tum_Kesintiler.split(' '),'parent_outage_id_tablo_1_kesinti','parent_outage_id','step_kademe','step','started_at_baslangic','started_at','outage_city','outage_district'],
   Trafolar:[...schemas.Trafolar.split(' '),'trafo_no','trafo_adi','trafo_merkezi_kodu','trafo_mahalle','kesinti_baslangic_tarihi','kesinti_bitis_tarihi']
  }[source];
  let selected;
@@ -336,9 +377,11 @@ function records(name, rows, date1904){
  const missing=required.filter(field=>!headers.includes(field));
  if(missing.length) throw Error(name+' sayfasında eksik sütunlar: '+missing.join(', '));
  const indices=inputFields.map(field=>headers.indexOf(field));
- const noticeFields=['transformer_code','fault_neighborhood','crm_description'].map(field=>[field,headers.indexOf(field)]);
+ const noticeFields=['transformer_code','fault_neighborhood','crm_description','fault_city','fault_district'].map(field=>[field,headers.indexOf(field)]);
  const parentIndex=headers.findIndex(h=>h==='parent_outage_id' || h==='parent_outage_id_tablo_1_kesinti');
  const stageIndex=headers.findIndex(h=>h==='step' || h==='step_kademe');
+ const fullOutageFields=['started_at_baslangic','started_at','outage_city','outage_district'].map(field=>headers.indexOf(field));
+ const locationFields=['il','ilce'].map(field=>[field,headers.indexOf(field)]);
  return nonempty.map(row=>{
   const record=Object.fromEntries(fields.map((field,i)=>[field,String(row[indices[i]]??'').trim()]));
   record.rapor_satiri=row.reportRow;
@@ -358,7 +401,15 @@ function records(name, rows, date1904){
    record.abone_sayisi=counts.every(x=>x!=='' && Number.isInteger(Number(x)))
     ? String(counts.reduce((sum,x)=>sum+Number(x),0)) : '';
   }
+  if(name==='Kesintiler' && !inavitas){
+   for(const [field,column] of locationFields) if(column>=0) record[field]=String(row[column]??'').trim();
+  }
   if(name==='Tum_Kesintiler'){
+   const [started,alternate,city,district]=fullOutageFields.map(column=>String(row[column]??'').trim());
+   const time=started||alternate;
+   record.daily_started_at=date1904 && /^\d+(\.\d+)?$/.test(time) ? String(+time+1462) : time;
+   record.outage_city=city;
+   record.outage_district=district;
    record.parent_id=String(row[parentIndex]??'').trim();
    record.kademe=String(row[stageIndex]??'').trim();
   }
@@ -868,6 +919,135 @@ function drawCharts(findings,notices,select){
 
 return {clearCharts, drawCharts};
 })();
+function createDailyIndex(data){
+ const {date,id}=engine;
+ const {fold}=files;
+ const byDay=new Map();
+ const invalid={};
+ const outagePlaces=new Map();
+ const sources=[
+  ['Kesintiler','tablo',row=>row.kesinti_no,row=>row.baslangic,row=>[row.il,row.ilce]],
+  ['Tum_Kesintiler','all',row=>row.id,row=>row.daily_started_at,row=>[row.outage_city,row.outage_district]],
+  ['Ihbar','notices',null,row=>row.created_at,row=>[row.fault_city,row.fault_district]]
+ ];
+ for(const [name,metric,getId,getDate,getPlace] of sources){
+  if(!data[name]) continue;
+  const items=new Map();
+  invalid[name]=0;
+  for(const row of data[name]){
+   const time=date(getDate(row));
+   const key=getId ? id(getId(row)) : row;
+   if(!key || !Number.isFinite(time)){invalid[name]++;continue;}
+   let place=getPlace(row);
+   if(name==='Ihbar' && place.some(value=>!value)){
+    const linked=outagePlaces.get(id(row.outage_id));
+    if(linked && place.every((value,i)=>!value || fold(value)===fold(linked[i]))){
+     place=place.map((value,i)=>value||linked[i]);
+    }
+   }
+   const previous=items.get(key);
+   if(previous && (previous.time<time ||
+      (previous.time===time && previous.place.filter(Boolean).length>=place.filter(Boolean).length))) continue;
+   const kind=fold(row.source_code);
+   const zero=/^0+(?:[.,]0+)?$/.test(row.total_customer_count??'');
+   items.set(key,{time,place,metric,kind,zero});
+  }
+  if(name==='Kesintiler'){
+   for(const [key,item] of items) outagePlaces.set(key,item.place);
+  }
+  for(const item of items.values()){
+   const day=new Date(item.time).toISOString().slice(0,10);
+   if(!byDay.has(day)) byDay.set(day,[]);
+   byDay.get(day).push(item);
+  }
+ }
+ return {byDay,invalid};
+}
+function mountDaily(el,nf){
+ const {fold}=files;
+ const fields=['notices','crm','osos','scada','other','tablo','all','zero'];
+ const bySource=['Ihbar','Ihbar','Ihbar','Ihbar','Ihbar','Kesintiler','Tum_Kesintiler','Tum_Kesintiler'];
+ const sourceLabels={Ihbar:'İhbar',Kesintiler:'Tablo-1',Tum_Kesintiler:'Tüm Kesintiler'};
+ const counters=()=>Object.fromEntries(fields.map(key=>[key,0]));
+ const sources=['crm','osos','scada'];
+ const matchKey=(city,district)=>JSON.stringify([fold(city),fold(district)]);
+ const dayInput=el('daily-day');
+ const groupInput=el('daily-group');
+ const status=el('daily-status');
+ let index, districts=new Map(), mappingState='';
+ function count(counts,item){
+  counts[item.metric]++;
+  if(item.metric==='notices') counts[sources.includes(item.kind)?item.kind:'other']++;
+  if(item.metric==='all' && item.zero) counts.zero++;
+ }
+ function render(){
+  const total=counters();
+  const groups=new Map();
+  const group=groupInput.value;
+  const rows=index?.byDay.get(dayInput.value)??[];
+  for(const item of rows){
+   count(total,item);
+   const [city,district]=item.place;
+   const result=districts.get(matchKey(city,district));
+   const place=[result?.[0]||city||'İl belirtilmemiş',result?.[1]||district||'İlçe belirtilmemiş',result?.[2]||'Eşleşme yok'];
+   const columns=group==='city' ? place.slice(0,1) : group==='office' ? [place[0],place[2]] : place;
+   const key=JSON.stringify(columns.map(fold));
+   if(!groups.has(key)) groups.set(key,{columns,counts:counters()});
+   count(groups.get(key).counts,item);
+  }
+  const metricText=(counts,key,i)=>Object.hasOwn(index?.invalid??{},bySource[i]) ? nf.format(counts[key]) : '—';
+  fields.forEach((key,i)=>{el('daily-'+key).textContent=metricText(total,key,i);});
+  el('daily-table').hidden=!rows.length;
+  el('daily-district-heading').hidden=group!=='district';
+  el('daily-office-heading').hidden=group==='city';
+  const body=el('daily-rows');
+  body.replaceChildren();
+  const sorted=[...groups.values()].sort((a,b)=>a.columns.join(' / ').localeCompare(b.columns.join(' / '),'tr'));
+  for(const {columns,counts} of sorted){
+   const row=body.insertRow();
+   for(const value of [...columns,...fields.map((key,i)=>metricText(counts,key,i))]) row.insertCell().textContent=value;
+  }
+  status.textContent=!index ? 'Arşivde seçili raporlar okunduğunda günlük sonuçlar burada görünür.'
+   : !rows.length ? 'Seçilen gün için kayıt bulunamadı.' : '';
+  const skipped=Object.entries(index?.invalid??{}).filter(([,count])=>count);
+  const notes=[];
+  if(mappingState==='error') notes.push('Sorumlu işletme listesi yüklenemedi.');
+  if(skipped.length) notes.push('Tarih veya kesinti kodu eksik ya da geçersiz olduğu için sayılmayan satırlar · '+skipped.map(([name,n])=>sourceLabels[name]+' '+nf.format(n)).join(', ')+'.');
+  const missing=Object.keys(sourceLabels).filter(name=>!Object.hasOwn(index?.invalid??{},name));
+  if(index && missing.length) notes.push('Seçili rapor yok · '+missing.map(name=>sourceLabels[name]).join(', ')+'.');
+  el('daily-notes').textContent=notes.join(' ');
+ }
+ async function open(){
+  if(location.hash!=='#gunluk-izleme' || (mappingState && mappingState!=='error')) return;
+  mappingState='loading';
+  try{
+   const {districts:rows}=await request('/api/districts');
+   districts=new Map(rows.map(row=>[matchKey(row[0],row[1]),row]));
+   mappingState='ready';
+  }catch(error){mappingState=error.status===401?'':'error';}
+  render();
+ }
+ function navigate(){
+  const active=location.hash==='#gunluk-izleme';
+  el('overview').hidden=active;
+  el('gunluk-izleme').hidden=!active;
+  if(active) el('daily-link').setAttribute('aria-current','page');
+  else el('daily-link').removeAttribute('aria-current');
+  if(active && !el('app-shell').hidden) void open();
+ }
+ dayInput.onchange=groupInput.onchange=render;
+ window.addEventListener('hashchange',navigate);
+ navigate();
+ return {
+  update(data){
+   index=data ? createDailyIndex(data) : undefined;
+   if(index?.byDay.size && !dayInput.value) dayInput.value=[...index.byDay.keys()].sort().at(-1);
+   render();
+  },
+  open
+ };
+}
+
 function startApp(){
 const {drawCharts,clearCharts} = charts;
 const {schemas,fold,loadFile} = files;
@@ -887,6 +1067,7 @@ const controlTitles=[
  ['36','Uzun Süreli Kesinti Tazminatı'],['37','AG Kesintisinde OG Abonesi']
 ];
 const inputs={}, nf=new Intl.NumberFormat('tr-TR');
+const daily=mountDaily(el,nf);
 let findings=[], filtered=[], completed=false, current=0;
 const pageSize=30;
 for(const name of names){
@@ -967,6 +1148,7 @@ function renderRepeatedFindings(outageIds){
  container.append(fragment);
 }
 function reset(){
+ daily.update();
  findings=[];completed=false;clearCharts();
  for(const key of ['count','total','links','duplicates','notice-count','notice-scada','notice-osos','notice-crm']) el(key).textContent='—';
  el('notice-other').hidden=true;
@@ -1166,6 +1348,7 @@ async function restoreArchive(){
   document.querySelector('a[href="#kaynaklar"]').hidden=!owner;
   el('login-panel').hidden=true;
   el('app-shell').hidden=false;
+  void daily.open();
   el('logout').hidden=false;
   el('kullanicilar').hidden=!owner;
   el('users-link').hidden=!owner;
@@ -1243,6 +1426,10 @@ async function run(useDemo){
     const file=await activeFile(name);
     if(file) Object.assign(data,await readSource(file,name));
    }
+  }
+  if(!useDemo){
+   try{daily.update(data);}
+   catch{el('daily-status').textContent='Günlük izleme verisi hazırlanamadı.';}
   }
   show(data,{});
   if(useDemo) el('status').textContent='Örnek veri analizi gösteriliyor. '+el('status').textContent;
