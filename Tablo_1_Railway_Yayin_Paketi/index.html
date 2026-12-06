@@ -140,7 +140,7 @@ tbody tr:hover{background:#19273c}
 .daily-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
 #daily-table{margin-top:.8rem}
 #daily-table td{font-variant-numeric:tabular-nums}
-#daily-table td:nth-last-child(-n+8),#daily-table th:nth-last-child(-n+8){text-align:right}
+#daily-table td:nth-last-child(-n+7),#daily-table th:nth-last-child(-n+7){text-align:right}
 .daily-method,#daily-notes{font-size:.85rem;margin-top:.8rem}
 .daily-detail-button{padding:0;color:var(--blue);background:transparent;font:inherit;text-align:inherit;text-decoration:underline;text-underline-offset:.17em}
 .daily-detail-button:hover{color:var(--accent)}
@@ -265,7 +265,6 @@ tbody tr:hover{background:#19273c}
 <th scope="col"><button type="button" class="daily-sort" data-sort="crm">CRM<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
 <th scope="col"><button type="button" class="daily-sort" data-sort="osos">OSOS<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
 <th scope="col"><button type="button" class="daily-sort" data-sort="scada">SCADA<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
-<th scope="col"><button type="button" class="daily-sort" data-sort="other">Diğer<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
 <th scope="col"><button type="button" class="daily-sort" data-sort="tablo">Tablo-1<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
 <th scope="col"><button type="button" class="daily-sort" data-sort="all">Tüm Kesintiler<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
 <th scope="col"><button type="button" class="daily-sort" data-sort="zero">Sıfır abone<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
@@ -1083,6 +1082,7 @@ function createDailyIndex(data){
 function mountDaily(el,nf){
  const {fold}=files;
  const fields=['notices','crm','osos','scada','other','tablo','all','zero'];
+ const tableFields=fields.filter(key=>key!=='other');
  const bySource=['Ihbar','Ihbar','Ihbar','Ihbar','Ihbar','Kesintiler','Tum_Kesintiler','Tum_Kesintiler'];
  const sourceLabels={Ihbar:'İhbar',Kesintiler:'Tablo-1',Tum_Kesintiler:'Tüm Kesintiler'};
  const counters=()=>Object.fromEntries(fields.map(key=>[key,0]));
@@ -1281,7 +1281,6 @@ function mountDaily(el,nf){
    if(total[key]) detailButton(target,value,labels[key],entries,selectionLabel,key);
    else target.textContent=value;
   });
-  el('daily-table').hidden=!entries.length;
   el('daily-district-heading').hidden=group!=='district';
   el('daily-office-heading').hidden=group==='city';
   const body=el('daily-rows');
@@ -1299,7 +1298,13 @@ function mountDaily(el,nf){
    button.querySelector('.daily-sort-icon').textContent=active ? (sortDirection===1?'↑':'↓') : '↕';
   }
   const column=visibleGeography.indexOf(sortKey);
-  const sorted=[...groups.values()].sort((a,b)=>{
+  const tableRows=[...groups.values()].map(({columns,counts,entries:regional})=>({
+   columns,
+   counts:{...counts,notices:counts.crm+counts.osos+counts.scada},
+   entries:regional.filter(({item})=>item.metric!=='notices' || sources.includes(item.kind))
+  })).filter(row=>row.entries.length);
+  el('daily-table').hidden=!tableRows.length;
+  const sorted=tableRows.sort((a,b)=>{
    const difference=column>=0 ? collator.compare(a.columns[column],b.columns[column]) : a.counts[sortKey]-b.counts[sortKey];
    return sortDirection*difference || collator.compare(a.columns.join(' / '),b.columns.join(' / '));
   });
@@ -1311,16 +1316,17 @@ function mountDaily(el,nf){
     if(i===0) detailButton(cell,value,'Bölgedeki kayıtlar',regional,region);
     else cell.textContent=value;
    });
-   fields.forEach((key,i)=>{
+   tableFields.forEach(key=>{
     const cell=row.insertCell();
-    const value=metricText(counts,key,i);
+    const value=metricText(counts,key,fields.indexOf(key));
     if(counts[key]) detailButton(cell,value,labels[key],regional,region,key);
     else cell.textContent=value;
    });
   }
   status.textContent=!index ? 'Arşivde seçili raporlar okunduğunda günlük sonuçlar burada görünür.'
    : !rows.length ? 'Seçilen gün için kayıt bulunamadı.'
-   : !entries.length ? 'Seçilen bölge filtrelerine uyan kayıt bulunamadı.' : '';
+   : !entries.length ? 'Seçilen bölge filtrelerine uyan kayıt bulunamadı.'
+   : !tableRows.length ? 'Seçimde CRM, OSOS veya SCADA bildirimi ya da kesinti kaydı bulunamadı.' : '';
   const skipped=Object.entries(index?.invalid??{}).filter(([,count])=>count);
   const notes=[];
   if(mappingState==='error') notes.push('Sorumlu işletme listesi yüklenemedi.');
