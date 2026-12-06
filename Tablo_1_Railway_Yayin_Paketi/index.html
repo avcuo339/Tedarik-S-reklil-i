@@ -111,7 +111,11 @@ tbody tr:hover{background:#19273c}
 .rail nav a[aria-current="page"]{color:var(--ink);background:var(--raised);border-color:var(--line)}
 .shell:has(#daily-link[aria-current="page"]) .rail nav a:first-child:not(:hover){color:var(--muted);background:transparent;border-color:transparent}
 .daily-filters{display:flex;flex-wrap:wrap;gap:1rem 1.25rem}
-.daily-filters label{display:grid;gap:.4rem;font-size:.9rem}
+.daily-filters label{display:grid;gap:.4rem;font-size:.9rem;flex:1 1 10rem;min-width:0}
+#daily-table .daily-sort{font:inherit;color:inherit;background:none;padding:0;text-align:inherit;white-space:nowrap}
+#daily-table .daily-sort:hover,#daily-table th[aria-sort] .daily-sort{color:var(--accent)}
+.daily-sort-icon{display:inline-block;margin-inline-start:.3rem;min-width:.75em;color:var(--muted)}
+#daily-table th[aria-sort] .daily-sort-icon{color:var(--accent)}
 .daily-filters input{padding:.55rem .65rem;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:.5rem}
 .daily-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
 #daily-table{margin-top:.8rem}
@@ -197,6 +201,9 @@ tbody tr:hover{background:#19273c}
 </section>
 <section class="panel daily-filters" aria-label="Günlük izleme filtreleri">
 <label>Gün<input id="daily-day" type="date"></label>
+<label>İl<select id="daily-city-filter"><option value="">Tüm iller</option></select></label>
+<label>İlçe<select id="daily-district-filter"><option value="">Tüm ilçeler</option></select></label>
+<label>Sorumlu işletme<select id="daily-office-filter"><option value="">Tüm işletmeler</option></select></label>
 <label>Kırılım<select id="daily-group"><option value="district">İl / İlçe / Sorumlu işletme</option><option value="city">İl</option><option value="office">İl / Sorumlu işletme</option></select></label>
 </section>
 <section class="metrics daily-metrics" aria-label="Günlük toplamlar">
@@ -211,10 +218,22 @@ tbody tr:hover{background:#19273c}
 </section>
 <section class="panel" aria-labelledby="daily-region-title">
 <h2 id="daily-region-title">Bölge kırılımı</h2>
-<p>Detay için bir sayıya veya bölge adına tıklayın.</p>
+<p>Sıralamak için sütun başlığına, detayları açmak için bir sayıya veya bölge adına tıklayın.</p>
 <p id="daily-status" role="status"></p>
 <div class="table" id="daily-table" role="region" aria-label="Günlük sayılar tablosu" tabindex="0" hidden>
-<table><thead><tr><th scope="col">İl</th><th scope="col" id="daily-district-heading">İlçe</th><th scope="col" id="daily-office-heading">Sorumlu işletme</th><th scope="col">Bildirim</th><th scope="col">CRM</th><th scope="col">OSOS</th><th scope="col">SCADA</th><th scope="col">Diğer</th><th scope="col">Tablo-1</th><th scope="col">Tüm Kesintiler</th><th scope="col">Sıfır abone</th></tr></thead><tbody id="daily-rows"></tbody></table>
+<table><thead><tr>
+<th scope="col"><button type="button" class="daily-sort" data-sort="city">İl<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col" id="daily-district-heading"><button type="button" class="daily-sort" data-sort="district">İlçe<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col" id="daily-office-heading"><button type="button" class="daily-sort" data-sort="office">Sorumlu işletme<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="notices">Bildirim<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="crm">CRM<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="osos">OSOS<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="scada">SCADA<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="other">Diğer<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="tablo">Tablo-1<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="all">Tüm Kesintiler<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+<th scope="col"><button type="button" class="daily-sort" data-sort="zero">Sıfır abone<span class="daily-sort-icon" aria-hidden="true">↕</span></button></th>
+</tr></thead><tbody id="daily-rows"></tbody></table>
 </div>
 <p id="daily-notes"></p>
 <p class="daily-method">Bildirimler oluşturulma gününe, kesintiler başlangıç gününe göre sayılır. Sıfır abone sayısı Tüm Kesintiler raporundan alınır.</p>
@@ -1036,6 +1055,12 @@ function mountDaily(el,nf){
  const dayInput=el('daily-day');
  const groupInput=el('daily-group');
  const status=el('daily-status');
+ const geography=['city','district','office'];
+ const geoFilters=geography.map(key=>el('daily-'+key+'-filter'));
+ const allOptions=['Tüm iller','Tüm ilçeler','Tüm işletmeler'];
+ const sortButtons=[...el('daily-table').querySelectorAll('button[data-sort]')];
+ const collator=new Intl.Collator('tr',{numeric:true});
+ let sortKey='city', sortDirection=1, reportPlaces=[];
  let index, districts=new Map(), mappingState='';
  const detail=el('daily-detail');
  const detailPageSize=50;
@@ -1114,18 +1139,36 @@ function mountDaily(el,nf){
  }
  el('daily-detail-prev').onclick=()=>{detailPage--;renderDetail();};
  el('daily-detail-next').onclick=()=>{detailPage++;renderDetail();};
+ function resolvePlace([city,district]){
+  const match=districts.get(matchKey(city,district));
+  return [match?.[0]||city||'İl belirtilmemiş',match?.[1]||district||'İlçe belirtilmemiş',match?.[2]||'Eşleşme yok'];
+ }
+ function refreshFilters(){
+  let places=[...districts.values(),...reportPlaces.map(resolvePlace)];
+  return geoFilters.map((select,i)=>{
+   const values=new Map(places.map(place=>[fold(place[i]),place[i]]));
+   const previous=select.value;
+   const options=[...values].sort((a,b)=>collator.compare(a[1],b[1])).map(([key,name])=>new Option(name,key));
+   select.replaceChildren(new Option(allOptions[i],''),...options);
+   select.value=values.has(previous) ? previous : '';
+   select.disabled=!values.size;
+   if(select.value) places=places.filter(place=>fold(place[i])===select.value);
+   return select.value;
+  });
+ }
  function render(){
+  const selected=refreshFilters();
+  const selectionLabel=geoFilters.filter(select=>select.value).map(select=>select.selectedOptions[0].text).join(' / ') || 'Tüm bölgeler';
   const total=counters();
   const groups=new Map();
   const entries=[];
   const group=groupInput.value;
   const rows=index?.byDay.get(dayInput.value)??[];
   for(const item of rows){
+   const place=resolvePlace(item.place);
+   if(selected.some((value,i)=>value && value!==fold(place[i]))) continue;
    const metrics=metricKeys(item);
    for(const key of metrics) total[key]++;
-   const [city,district]=item.place;
-   const result=districts.get(matchKey(city,district));
-   const place=[result?.[0]||city||'İl belirtilmemiş',result?.[1]||district||'İlçe belirtilmemiş',result?.[2]||'Eşleşme yok'];
    const columns=group==='city' ? place.slice(0,1) : group==='office' ? [place[0],place[2]] : place;
    const key=JSON.stringify(columns.map(fold));
    if(!groups.has(key)) groups.set(key,{columns,counts:counters(),entries:[]});
@@ -1139,15 +1182,31 @@ function mountDaily(el,nf){
   fields.forEach((key,i)=>{
    const value=metricText(total,key,i);
    const target=el('daily-'+key);
-   if(total[key]) detailButton(target,value,labels[key],entries,'Tüm bölgeler',key);
+   if(total[key]) detailButton(target,value,labels[key],entries,selectionLabel,key);
    else target.textContent=value;
   });
-  el('daily-table').hidden=!rows.length;
+  el('daily-table').hidden=!entries.length;
   el('daily-district-heading').hidden=group!=='district';
   el('daily-office-heading').hidden=group==='city';
   const body=el('daily-rows');
   body.replaceChildren();
-  const sorted=[...groups.values()].sort((a,b)=>a.columns.join(' / ').localeCompare(b.columns.join(' / '),'tr'));
+  const visibleGeography=group==='city' ? ['city'] : group==='office' ? ['city','office'] : geography;
+  if(geography.includes(sortKey) && !visibleGeography.includes(sortKey)){
+   sortKey='city';
+   sortDirection=1;
+  }
+  for(const button of sortButtons){
+   const heading=button.parentElement;
+   const active=button.dataset.sort===sortKey;
+   if(active) heading.setAttribute('aria-sort',sortDirection===1?'ascending':'descending');
+   else heading.removeAttribute('aria-sort');
+   button.querySelector('.daily-sort-icon').textContent=active ? (sortDirection===1?'↑':'↓') : '↕';
+  }
+  const column=visibleGeography.indexOf(sortKey);
+  const sorted=[...groups.values()].sort((a,b)=>{
+   const difference=column>=0 ? collator.compare(a.columns[column],b.columns[column]) : a.counts[sortKey]-b.counts[sortKey];
+   return sortDirection*difference || collator.compare(a.columns.join(' / '),b.columns.join(' / '));
+  });
   for(const {columns,counts,entries:regional} of sorted){
    const row=body.insertRow();
    const region=columns.join(' / ');
@@ -1164,7 +1223,8 @@ function mountDaily(el,nf){
    });
   }
   status.textContent=!index ? 'Arşivde seçili raporlar okunduğunda günlük sonuçlar burada görünür.'
-   : !rows.length ? 'Seçilen gün için kayıt bulunamadı.' : '';
+   : !rows.length ? 'Seçilen gün için kayıt bulunamadı.'
+   : !entries.length ? 'Seçilen bölge filtrelerine uyan kayıt bulunamadı.' : '';
   const skipped=Object.entries(index?.invalid??{}).filter(([,count])=>count);
   const notes=[];
   if(mappingState==='error') notes.push('Sorumlu işletme listesi yüklenemedi.');
@@ -1191,7 +1251,15 @@ function mountDaily(el,nf){
   else el('daily-link').removeAttribute('aria-current');
   if(active && !el('app-shell').hidden) void open();
  }
- dayInput.onchange=groupInput.onchange=render;
+ for(const button of sortButtons){
+  button.onclick=()=>{
+   const key=button.dataset.sort;
+   sortDirection=key===sortKey ? -sortDirection : fields.includes(key) ? -1 : 1;
+   sortKey=key;
+   render();
+  };
+ }
+ for(const filter of [dayInput,groupInput,...geoFilters]) filter.onchange=render;
  window.addEventListener('hashchange',navigate);
  navigate();
  return {
@@ -1199,6 +1267,11 @@ function mountDaily(el,nf){
    if(detail.open) detail.close();
    detailRows=[];
    index=data ? createDailyIndex(data) : undefined;
+   const unique=new Map();
+   for(const rows of index?.byDay.values()??[]){
+    for(const {place} of rows) unique.set(matchKey(...place),place);
+   }
+   reportPlaces=[...unique.values()];
    if(index?.byDay.size && !dayInput.value) dayInput.value=[...index.byDay.keys()].sort().at(-1);
    render();
   },
