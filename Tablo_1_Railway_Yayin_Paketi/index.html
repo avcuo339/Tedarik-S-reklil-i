@@ -964,8 +964,12 @@ function signalChecks(data,outages,add){
   const labelEnd=after+'. '+name+' Bitiş';
   const signals=data.Ihbar?.length ? imported : separate;
   const evidenceSource=data.Ihbar?.length ? 'Ihbar' : name;
-  const timed=(no,label,ref,reference,stamp,direction,record)=>add(no,label,
-   'İhbar '+(ref||'—')+'. Tablo-1 '+stampText(reference)+', ihbar '+stampText(stamp)+'. '+spanText(Math.abs(stamp-reference))+' '+direction+'.','İnceleme',ref,{[evidenceSource]:[record]});
+  const timed=(no,label,ref,reference,stamp,direction,record)=>{
+   const difference=Math.abs(stamp-reference);
+   if(difference<minute) return;
+   add(no,label,
+    'İhbar '+(ref||'—')+'. Tablo-1 '+stampText(reference)+', ihbar '+stampText(stamp)+'. '+spanText(difference)+' '+direction+'.','İnceleme',ref,{[evidenceSource]:[record]});
+  };
   for(const signal of signals){
    const no=id(signal.kesinti_no), ref=id(signal.kayit_no), bound=bounds.get(no);
    if(!bound) continue;
