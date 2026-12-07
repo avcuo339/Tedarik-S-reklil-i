@@ -173,7 +173,9 @@ tbody tr:hover{background:#19273c}
 .finding-dialog-head h2{margin-bottom:.2rem}
 #finding-detail-description{white-space:pre-wrap;overflow-wrap:anywhere}
 .overlap-breakdown{display:flex;flex-wrap:wrap;gap:.45rem .75rem;margin:.55rem 0;color:var(--muted);font-size:.87rem}
-.overlap-breakdown span{padding:.35rem .6rem;border:1px solid var(--line);border-radius:.4rem;background:var(--field)}
+.overlap-breakdown button{padding:.35rem .6rem;border:1px solid var(--line);border-radius:.4rem;background:var(--field);color:var(--muted);font:inherit}
+.overlap-breakdown button:hover:not(:disabled),.overlap-breakdown button[aria-pressed="true"]{border-color:var(--accent)}
+.overlap-breakdown button[aria-pressed="true"]{color:var(--accent)}
 .overlap-breakdown strong{color:var(--ink)}
 #finding-records section{margin-top:1rem}
 #finding-records h3{font-size:.95rem;margin:0 0 .55rem}
@@ -1507,6 +1509,20 @@ const relatedOutageIds=finding=>groupedFindingDetails.get(finding)?.outageIds??i
 const findingMembers=finding=>groupedFindingDetails.get(finding)?.members??[finding];
 const overlapTypes=['Şebeke unsuru','Trafo'];
 const isOverlap=topic=>/^1\.(?: |$)/.test(topic);
+const overlapMemberType=member=>member[1].split(' · ').at(-1);
+const overlapProjections=new WeakMap();
+function overlapSelection(finding,mode){
+ if(!isOverlap(finding[1]) || !mode) return finding;
+ const members=findingMembers(finding);
+ if(mode==='both') return overlapTypes.every(type=>members.some(member=>overlapMemberType(member)===type)) ? finding : null;
+ const selected=members.filter(member=>overlapMemberType(member)===mode);
+ if(!selected.length) return null;
+ const projected=summarizeFindingEntries(selected.map(member=>({
+  finding:member,heading:finding[1],ids:[...itemOutageIds(member),findingId(member[4])].filter(Boolean)
+ })));
+ overlapProjections.set(projected,{original:finding,mode});
+ return projected;
+}
 function overlapBreakdown(findings,countPairs=false){
  const matches=new Map(overlapTypes.map(type=>[type,new Set()]));
  let both=0;
@@ -1514,7 +1530,7 @@ function overlapBreakdown(findings,countPairs=false){
   if(!isOverlap(finding[1])) continue;
   const present=new Set();
   for(const member of findingMembers(finding)){
-   const type=member[1].split(' · ').at(-1);
+   const type=overlapMemberType(member);
    const pairs=matches.get(type);
    if(!pairs) continue;
    present.add(type);
@@ -1527,17 +1543,28 @@ function overlapBreakdown(findings,countPairs=false){
  }
  return {counts:overlapTypes.map(type=>[type,matches.get(type).size]),both};
 }
-function renderOverlapBreakdown(target,findings,nf,countPairs=false){
+function renderOverlapBreakdown(target,findings,nf,{countPairs=false,active='',select}){
  const {counts,both}=overlapBreakdown(findings,countPairs);
- const entries=counts.map(([type,count])=>[type+' bazlı',nf.format(count)+(countPairs?' çift':' bulgu')]);
- if(!countPairs && both) entries.push(['Her iki türde de bulunan',nf.format(both)+' bulgu']);
+ const suffix=countPairs?' çift':' bulgu';
+ const entries=counts.map(([type,count])=>[type,type+' bazlı',count]);
+ if(!countPairs && both) entries.push(['both','Her iki türde de bulunan',both]);
+ entries.unshift(['','Tümü',null]);
+ const focused=target.contains(document.activeElement);
  target.replaceChildren();
- for(const [label,value] of entries){
-  const chip=document.createElement('span');
-  const number=document.createElement('strong');
-  number.textContent=value;
-  chip.append(label+' · ',number);
+ for(const [mode,label,count] of entries){
+  const chip=document.createElement('button');
+  chip.type='button';
+  chip.disabled=count===0;
+  chip.setAttribute('aria-pressed',String(mode===active));
+  if(count===null) chip.textContent=label;
+  else{
+   const number=document.createElement('strong');
+   number.textContent=nf.format(count)+suffix;
+   chip.append(label+' · ',number);
+  }
+  chip.onclick=()=>select(mode);
   target.append(chip);
+  if(focused && mode===active) chip.focus();
  }
 }
 function formatFindingEvidence(finding){
@@ -1579,7 +1606,9 @@ function groupFindings(rows){
   }
  }
  const positions=new Map(rows.map((row,i)=>[row,i]));
- return [...buckets.values()].sort((a,b)=>positions.get(a[0].finding)-positions.get(b[0].finding)).map(entries=>{
+ return [...buckets.values()].sort((a,b)=>positions.get(a[0].finding)-positions.get(b[0].finding)).map(summarizeFindingEntries);
+}
+function summarizeFindingEntries(entries){
   const {heading,finding:first}=entries[0];
   const outageIds=[...new Set(entries.flatMap(entry=>entry.ids))];
   if(entries.length===1 && heading===first[1] && outageIds.length<=1) return first;
@@ -1593,7 +1622,6 @@ function groupFindings(rows){
    refs.length>1 ? refs[0]+' + '+(refs.length-1) : refs[0]??''];
   groupedFindingDetails.set(finding,{outageIds,members});
   return finding;
- });
 }
 function findOutageGroup(leaders,id){
  let root=id;
@@ -1704,7 +1732,11 @@ function mountFindingDetails(el,nf){
   }
   return selected;
  }
- function show(finding){
+ function show(finding,mode){
+  const projection=overlapProjections.get(finding);
+  const original=projection?.original??finding;
+  const active=mode??projection?.mode??'';
+  finding=overlapSelection(original,active)??original;
   const [number,topic,level]=finding;
   const selected=new Map();
   for(const member of findingMembers(finding)){
@@ -1717,12 +1749,14 @@ function mountFindingDetails(el,nf){
   el('finding-detail-level').textContent=[number!=='—'?number:'',level].filter(Boolean).join(' · ');
   const breakdown=el('overlap-detail-breakdown');
   breakdown.hidden=!isOverlap(topic);
-  if(!breakdown.hidden) renderOverlapBreakdown(breakdown,[finding],nf,true);
+  if(!breakdown.hidden) renderOverlapBreakdown(breakdown,[original],nf,{
+   countPairs:true,active,select:type=>show(original,type)
+  });
   el('finding-detail-description').textContent=formatFindingEvidence(finding);
   results.replaceChildren();
   for(const source of sources) addRecords(source,[...(selected.get(source)??[])]);
   if(!results.childElementCount) results.append(makeNode('p','Yüklenen raporlarda bu bulguyla ilişkili bir kayıt bulunamadı.'));
-  dialog.showModal();
+  if(!dialog.open) dialog.showModal();
  }
  function button(finding,text){
   const control=makeNode('button',text||'Detay');
@@ -1774,6 +1808,7 @@ const inputs={}, nf=new Intl.NumberFormat('tr-TR');
 const daily=mountDaily(el,nf);
 const findingDetails=mountFindingDetails(el,nf);
 let findings=[], filtered=[], completed=false, current=0;
+let overlapMode='', overlapCandidates=[];
 const pageSize=30;
 for(const name of names){
  if(primary.includes(name)){
@@ -1792,12 +1827,14 @@ function render(reset=true){
  if(reset){
   current=0;
   const query=fold(el('query').value), category=el('category').value, severity=el('severity').value;
-  filtered=findings.filter(finding=>{
+  overlapCandidates=findings.filter(finding=>{
    const [no,topic,level]=finding;
    const matchesTopic=!category || category===topic || (category.endsWith('.') && topic.startsWith(category+' '));
    return matchesTopic && (!severity || severity===level) &&
     (!query || fold([no,topic,formatFindingEvidence(finding)].join(' ')).includes(query));
   });
+  const mode=isOverlap(category)?overlapMode:'';
+  filtered=mode ? overlapCandidates.map(finding=>overlapSelection(finding,mode)).filter(Boolean) : overlapCandidates;
  }
  el('rows').replaceChildren();
  const pages=Math.ceil(filtered.length/pageSize);
@@ -1807,7 +1844,9 @@ function render(reset=true){
  el('download').disabled=!filtered.length;
  const breakdown=el('overlap-results-breakdown');
  breakdown.hidden=!isOverlap(el('category').value);
- if(!breakdown.hidden) renderOverlapBreakdown(breakdown,filtered,nf);
+ if(!breakdown.hidden) renderOverlapBreakdown(breakdown,overlapCandidates,nf,{
+  active:overlapMode,select:type=>{overlapMode=type;render();}
+ });
  if(!filtered.length){
   empty(!completed?'Kontroller çalıştırıldığında bulgular burada görünür.':findings.length?'Filtrelere uyan bulgu bulunamadı.':'Çalıştırılan kontrollerde bulgu bulunamadı.');
  }
@@ -1862,7 +1901,7 @@ function renderRepeatedFindings(outageIds){
 function reset(){
  daily.update();
  findingDetails.update();
- findings=[];completed=false;clearCharts();
+ findings=[];overlapMode='';completed=false;clearCharts();
  for(const key of ['count','total','links','duplicates','notice-count','notice-scada','notice-osos','notice-crm']) el(key).textContent='—';
  el('notice-other').hidden=true;
  el('repeated-findings').replaceChildren();
@@ -1882,7 +1921,7 @@ function show(data,options){
  const outageIds=new Set(data.Kesintiler.map(r=>normalizeId(r.kesinti_no)).filter(Boolean));
  renderRepeatedFindings(outageIds);
  drawCharts(findings,data.Ihbar??[],topic=>{
-  el('category').value=topic;el('query').value='';el('severity').value='';render();el('results').scrollIntoView();
+  overlapMode='';el('category').value=topic;el('query').value='';el('severity').value='';render();el('results').scrollIntoView();
  });
  const summary={count:outageIds.size,total:findings.length,links:findings.filter(r=>r[1].includes('yanlış kesinti bağlantısı') || (/^18[AB]\. /.test(r[1]) && findingMembers(r).some(member=>!member[3].includes('doğrulanamadı')))).length,duplicates:findings.filter(r=>r[1]===duplicateTitle).length};
  for(const [key,value] of Object.entries(summary)) el(key).textContent=nf.format(value);
@@ -1946,7 +1985,7 @@ function show(data,options){
   if(count){
    el('category').add(new Option(prefix+' '+title+' (tümü)',prefix));
    item.onclick=()=>{
-    el('category').value=prefix;el('query').value='';el('severity').value='';render();
+    overlapMode='';el('category').value=prefix;el('query').value='';el('severity').value='';render();
     el('results').scrollIntoView({block:'start'});
    };
   }
@@ -2180,7 +2219,8 @@ el('download').onclick=()=>{
 };
 el('run').onclick=()=>run(false);el('demo').onclick=()=>run(true);
 el('query').oninput=()=>render();
-el('category').onchange=el('severity').onchange=()=>render();
+el('category').onchange=()=>{overlapMode='';render();};
+el('severity').onchange=()=>render();
 el('prev').onclick=()=>{current--;render(false);};
 el('next').onclick=()=>{current++;render(false);};
 render();
