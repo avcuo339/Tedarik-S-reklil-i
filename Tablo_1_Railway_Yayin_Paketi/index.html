@@ -167,6 +167,20 @@ tbody tr:hover{background:#19273c}
 #daily-detail .daily-outage-details > :first-child dd{font-weight:650}
 #daily-detail dt{font-size:.8rem;color:var(--muted);font-weight:650}
 #daily-detail dd{margin:.2rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#finding-detail{width:min(96vw,75rem);max-width:none;max-height:88vh;padding:1.1rem;border:1px solid var(--line);border-radius:.8rem;background:var(--surface);color:var(--ink)}
+#finding-detail::backdrop{background:#070d17cc}
+.finding-dialog-head{display:flex;justify-content:space-between;align-items:start;gap:1rem}
+.finding-dialog-head h2{margin-bottom:.2rem}
+#finding-detail-description{white-space:pre-wrap;overflow-wrap:anywhere}
+#finding-records section{margin-top:1rem}
+#finding-records h3{font-size:.95rem;margin:0 0 .55rem}
+.finding-record-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:.65rem;margin-bottom:.65rem}
+.finding-record{border:1px solid var(--line);background:var(--field);border-radius:.55rem;min-width:0;padding:.75rem}
+.finding-record h4{margin:0 0 .65rem;color:var(--accent);overflow-wrap:anywhere}
+.finding-record dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem .8rem;margin:0}
+.finding-record dt{font-size:.8rem;color:var(--muted)}
+.finding-record dd{margin:.15rem 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.finding-record .finding-wide{grid-column:1/-1}
 </style>
 <section class="login-panel" id="login-panel" aria-labelledby="login-title">
 <h1 id="login-title">Tablo-1 Kontrol Paneli</h1>
@@ -223,8 +237,17 @@ tbody tr:hover{background:#19273c}
 <div id="repeated-findings" tabindex="0" role="region" aria-labelledby="repeated-title"></div>
 </section>
 <section class="panel results" id="results"><div class="results-head"><h2>Kontrol bulguları</h2><button class="secondary" id="download" disabled>CSV raporunu indir</button></div>
+<p>İlgili kayıtları görmek için kesinti numarasına tıklayın.</p>
 <div class="filters"><input id="query" type="search" aria-label="Bulgularda ara" placeholder="Kesinti no, kayıt no veya tespit ara"><select id="category" aria-label="Kontrol başlığı"><option value="">Tüm kontrol başlıkları</option></select><select id="severity" aria-label="Bulgu seviyesi"><option value="">Tüm seviyeler</option><option>Veri hatası</option><option>Veri hatası adayı</option><option>İnceleme</option></select></div>
 <div class="table"><table><thead><tr><th>Kesinti no</th><th>Kontrol başlığı</th><th>Seviye</th><th>Tespit</th><th>Referans</th></tr></thead><tbody id="rows"></tbody></table></div><div id="pagination" class="pagination" hidden><button class="secondary" id="prev">Önceki</button><span id="page"></span><button class="secondary" id="next">Sonraki</button></div></section>
+<dialog id="finding-detail" aria-labelledby="finding-detail-title">
+<div class="finding-dialog-head">
+<div><h2 id="finding-detail-title"></h2><p id="finding-detail-level"></p></div>
+<form method="dialog"><button class="secondary" type="submit" autofocus>Kapat</button></form>
+</div>
+<p id="finding-detail-description"></p>
+<div id="finding-records"></div>
+</dialog>
 </main>
 <main id="gunluk-izleme" hidden>
 <section class="hero daily-hero">
@@ -660,7 +683,7 @@ function additionalChecks(data,outages,days,add,parseTime){
  for(const [no,{units}] of trafos){
   for(const [unit,rows] of units){
    if(rows.length>1) add(no,'19. Mükerrer Trafo Bağlantısı',
-    [unit,rows[0].trafo_adi,rows.length+' bağlantı','Rapor satırları '+rows.map(row=>shown(row.rapor_satiri)).join(', ')].filter(Boolean).join(' · '),'İnceleme',unit);
+    [unit,rows[0].trafo_adi,rows.length+' bağlantı','Rapor satırları '+rows.map(row=>shown(row.rapor_satiri)).join(', ')].filter(Boolean).join(' · '),'İnceleme',unit,{Trafolar:rows});
   }
  }
  const byNeighborhood=new Map(), byTransformer=new Map();
@@ -680,12 +703,12 @@ function additionalChecks(data,outages,days,add,parseTime){
   const source=fold(row.source_code), code=id(row.outage_id), ref=id(row.id);
   const check=noticeNumbers[source];
   const phrase=durationPhrase(row.crm_description);
-  if(phrase) add(code,'20B. Uzun Süreli Kesinti İhbarı','“'+phrase+'” · '+shown(row.created_at)+rowText(row),'İnceleme',ref);
+  if(phrase) add(code,'20B. Uzun Süreli Kesinti İhbarı','“'+phrase+'” · '+shown(row.created_at)+rowText(row),'İnceleme',ref,{Ihbar:[row]});
   if(!check) continue;
   const name=source.toUpperCase();
   if(!outages.has(code)){
    add(code,check+'. Boşta Kalan '+name+' İhbarı',
-    (code?'Kesinti kodu Tablo-1’de bulunamadı.':'outage id boş.')+' · '+shown(row.created_at)+rowText(row),'İnceleme',ref);
+    (code?'Kesinti kodu Tablo-1’de bulunamadı.':'outage id boş.')+' · '+shown(row.created_at)+rowText(row),'İnceleme',ref,{Ihbar:[row]});
    if(source==='crm'){
     const time=parseTime(row.created_at), suggested=new Set();
     for(const interval of byNeighborhood.get(normalized(row.fault_neighborhood))??[]){
@@ -693,7 +716,7 @@ function additionalChecks(data,outages,days,add,parseTime){
      suggested.add(interval.no);
      add(interval.no,'14.B. Boşta CRM İçin Kesinti Önerisi',
       'Önerilen KOD_No '+interval.no+' · '+row.fault_neighborhood+' · İhbar '+row.created_at+
-      ' · Kesinti '+interval.row.baslangic+' – '+interval.row.bitis+' · Mevcut outage id '+shown(code)+rowText(row),'İnceleme',ref);
+      ' · Kesinti '+interval.row.baslangic+' – '+interval.row.bitis+' · Mevcut outage id '+shown(code)+rowText(row),'İnceleme',ref,{Ihbar:[row],Kesintiler:[interval.row]});
     }
    }
    if(source==='osos'){
@@ -703,7 +726,7 @@ function additionalChecks(data,outages,days,add,parseTime){
      suggested.add(interval.no);
      add(interval.no,'15.B. Boşta OSOS İçin Kesinti Önerisi',
       'Önerilen KOD_No '+interval.no+' · Trafo '+row.transformer_code+' · OSOS '+row.created_at+' – '+row.ended_at+
-      ' · Kesinti '+interval.row.baslangic+' – '+interval.row.bitis+' · Mevcut outage id '+shown(code)+rowText(row),'İnceleme',ref);
+      ' · Kesinti '+interval.row.baslangic+' – '+interval.row.bitis+' · Mevcut outage id '+shown(code)+rowText(row),'İnceleme',ref,{Ihbar:[row],Kesintiler:[interval.row]});
     }
    }
    continue;
@@ -716,12 +739,12 @@ function additionalChecks(data,outages,days,add,parseTime){
   if(source==='osos' && data.Trafolar?.length && row.transformer_code!==undefined && (!transformer||!affected?.codes.has(transformer))){
    const verifiable=transformer&&affected?.codes.size;
    add(code,'18A. OSOS Trafo Eşleşmesi',
-    (verifiable?'İhbar trafosu etkilenen trafo listesinde yok.':'Trafo eşleşmesi doğrulanamadı.')+' · Trafo kodu '+shown(row.transformer_code)+rowText(row),'İnceleme',ref);
+    (verifiable?'İhbar trafosu etkilenen trafo listesinde yok.':'Trafo eşleşmesi doğrulanamadı.')+' · Trafo kodu '+shown(row.transformer_code)+rowText(row),'İnceleme',ref,{Ihbar:[row]});
   }
   if(source==='crm' && neighborhood && data.Trafolar?.length && !affected?.neighborhoods.has(neighborhood)){
    const expected=[...(affected?.neighborhoods.values()??[])];
    add(code,'18B. CRM Mahalle Eşleşmesi',
-    'İhbar mahallesi '+row.fault_neighborhood+' · Etkilenen mahalleler '+(expected.join(', ')||'—')+' · '+(expected.length?'Mahalle listesinde yok.':'Mahalle eşleşmesi doğrulanamadı.')+rowText(row),'İnceleme',ref);
+    'İhbar mahallesi '+row.fault_neighborhood+' · Etkilenen mahalleler '+(expected.join(', ')||'—')+' · '+(expected.length?'Mahalle listesinde yok.':'Mahalle eşleşmesi doğrulanamadı.')+rowText(row),'İnceleme',ref,{Ihbar:[row]});
   }
  }
  for(const [no,rows] of outages){
@@ -744,7 +767,7 @@ function additionalChecks(data,outages,days,add,parseTime){
    const groups=totals(row);
    if(isAG(row)){
     const og=groups.filter(region=>region.og>0);
-    if(og.length) add(no,'37. AG Kesintisinde OG Abonesi','Kademe '+shown(kademe)+' · '+og.map(group=>group.name+' '+nf.format(group.og)+' OG abone').join(' · ')+rowText(row));
+    if(og.length) add(no,'37. AG Kesintisinde OG Abonesi','Kademe '+shown(kademe)+' · '+og.map(group=>group.name+' '+nf.format(group.og)+' OG abone').join(' · ')+rowText(row),'İnceleme','',{Kesintiler:[row]});
    }
    if(adjusted<=10+1e-9 || !validReason(fold(row.kesinti_sebebi))) continue;
    for(const region of groups){
@@ -763,6 +786,7 @@ return {durationPhrase, additionalChecks};
 const engine = (()=>{
 const {additionalChecks} = extra_controls;
 const {fold} = files;
+const evidenceByFinding=new WeakMap();
 const minute=60000;
 const dataError='Veri hatası';
 const duplicateTitle='Aynı kesintiye mükerrer OSOS bağlantısı';
@@ -805,12 +829,12 @@ function assetGroups(groups,add){
      if(prior.no===row.no) continue;
      const end=Math.min(prior.end,row.end);
      add(prior.no,'1. İç İçe Kesinti · '+type,
-      label+'. '+prior.no+' (kademe '+(prior.kademe||'—')+') / '+row.no+' (kademe '+(row.kademe||'—')+'). Çakışma '+stampText(row.start)+' – '+stampText(end)+', '+spanText(end-row.start)+'.','İnceleme',row.no);
+      label+'. '+prior.no+' (kademe '+(prior.kademe||'—')+') / '+row.no+' (kademe '+(row.kademe||'—')+'). Çakışma '+stampText(row.start)+' – '+stampText(end)+', '+spanText(end-row.start)+'.','İnceleme',row.no,{Kesintiler:[prior.row,row.row]});
     }
    }
    if(!overlaps.length && preceding && preceding.no!==row.no && row.start-preceding.end<3*60*minute){
     add(preceding.no,'2. Parçalı Kesinti · '+type,
-     label+'. Bitiş '+stampText(preceding.end)+', sonraki başlangıç '+stampText(row.start)+'. Fark '+spanText(row.start-preceding.end)+'.','İnceleme',row.no);
+     label+'. Bitiş '+stampText(preceding.end)+', sonraki başlangıç '+stampText(row.start)+'. Fark '+spanText(row.start-preceding.end)+'.','İnceleme',row.no,{Kesintiler:[preceding.row,row.row]});
    }
    active=[...overlaps,row];
   }
@@ -848,43 +872,55 @@ function signalChecks(data,outages,add){
  for(const [source,[name,before,after]] of Object.entries(sources)){
   const separate=data[name]??[];
   const imported=(data.Ihbar??[]).filter(r=>fold(r.source_code)===source).map(r=>({
-   kesinti_no:r.outage_id,kayit_no:r.id,kayit_zamani:r.created_at,ended_at:r.ended_at
+   kesinti_no:r.outage_id,kayit_no:r.id,kayit_zamani:r.created_at,ended_at:r.ended_at,record:r
   }));
   const first=new Map(),last=new Map();
   const labelStart=before+'. '+name+' Başlangıç';
   const labelEnd=after+'. '+name+' Bitiş';
   const signals=data.Ihbar?.length ? imported : separate;
-  const timed=(no,label,ref,reference,stamp,direction)=>add(no,label,
-   'İhbar '+(ref||'—')+'. Tablo-1 '+stampText(reference)+', ihbar '+stampText(stamp)+'. '+spanText(Math.abs(stamp-reference))+' '+direction+'.','İnceleme',ref);
+  const evidenceSource=data.Ihbar?.length ? 'Ihbar' : name;
+  const timed=(no,label,ref,reference,stamp,direction,record)=>add(no,label,
+   'İhbar '+(ref||'—')+'. Tablo-1 '+stampText(reference)+', ihbar '+stampText(stamp)+'. '+spanText(Math.abs(stamp-reference))+' '+direction+'.','İnceleme',ref,{[evidenceSource]:[record]});
   for(const signal of signals){
    const no=id(signal.kesinti_no), ref=id(signal.kayit_no), bound=bounds.get(no);
    if(!bound) continue;
    const stamp=date(signal.kayit_zamani), ended=date(signal.ended_at);
+   const record=signal.record??signal;
    if(Number.isFinite(stamp)){
-    if(Number.isFinite(bound.start) && stamp<bound.start) timed(no,labelStart+' · Kesinti öncesi ihbar',ref,bound.start,stamp,'önce');
-    if(Number.isFinite(bound.end) && stamp>bound.end) timed(no,labelEnd+' · Kesinti sonrası ihbar',ref,bound.end,stamp,'sonra');
-    if(!first.has(no)||stamp<first.get(no).time) first.set(no,{time:stamp,ref});
+    if(Number.isFinite(bound.start) && stamp<bound.start) timed(no,labelStart+' · Kesinti öncesi ihbar',ref,bound.start,stamp,'önce',record);
+    if(Number.isFinite(bound.end) && stamp>bound.end) timed(no,labelEnd+' · Kesinti sonrası ihbar',ref,bound.end,stamp,'sonra',record);
+    if(!first.has(no)||stamp<first.get(no).time) first.set(no,{time:stamp,ref,record});
    }
-   if(Number.isFinite(ended) && (!last.has(no)||ended>last.get(no).time)) last.set(no,{time:ended,ref});
+   if(Number.isFinite(ended) && (!last.has(no)||ended>last.get(no).time)) last.set(no,{time:ended,ref,record});
   }
   if(source==='crm') continue;
-  for(const [no,{time,ref}] of first){
+  for(const [no,{time,ref,record}] of first){
    const {start}=bounds.get(no);
-   if(Number.isFinite(start) && time>start) timed(no,labelStart+' · İlk ihbar geç',ref,start,time,'sonra');
+   if(Number.isFinite(start) && time>start) timed(no,labelStart+' · İlk ihbar geç',ref,start,time,'sonra',record);
   }
-  for(const [no,{time,ref}] of last){
+  for(const [no,{time,ref,record}] of last){
    const {end}=bounds.get(no);
-   if(Number.isFinite(end) && time!==end) timed(no,labelEnd+(time<end?' · Erken enerji alma':' · Geç enerji alma'),ref,end,time,time<end?'önce':'sonra');
+   if(Number.isFinite(end) && time!==end) timed(no,labelEnd+(time<end?' · Erken enerji alma':' · Geç enerji alma'),ref,end,time,time<end?'önce':'sonra',record);
   }
  }
 }
 const number=value=>value==null || String(value).trim()==='' ? NaN : Number(String(value).trim().replace(',','.'));
 function analyze(data,signalWindow=30,qualityDays={},status={}){
- const findings=[], seen=new Set(), outages=new Map(), affected=new Map(), assets=new Map(), trafoLinks=new Set();
- const add=(no,topic,detail,level='İnceleme',ref='')=>{
+ const findings=[], seen=new Map(), outages=new Map(), affected=new Map(), assets=new Map(), trafoLinks=new Set();
+ const add=(no,topic,detail,level='İnceleme',ref='',evidence={})=>{
   const row=[no||'—',topic,level,detail,ref];
   const key=JSON.stringify(row);
-  if(!seen.has(key)){seen.add(key);findings.push(row);}
+  if(!seen.has(key)){
+   seen.set(key,row);
+   findings.push(row);
+  }
+  const finding=seen.get(key);
+  for(const [source,records] of Object.entries(evidence)){
+   if(!evidenceByFinding.has(finding)) evidenceByFinding.set(finding,new Map());
+   const sources=evidenceByFinding.get(finding);
+   if(!sources.has(source)) sources.set(source,new Set());
+   for(const record of records) sources.get(source).add(record);
+  }
  };
  const addAsset=(type,key,label,interval)=>{
   if(!assets.has(key)) assets.set(key,{type,label,intervals:[]});
@@ -902,15 +938,15 @@ function analyze(data,signalWindow=30,qualityDays={},status={}){
     addAsset('Şebeke unsuru',JSON.stringify(identity.map(v=>String(v??'').trim().toLocaleLowerCase('tr-TR'))),identity.filter(Boolean).join(' / '),interval);
    }
   }
-  else add(no,'Kesinti numarası eksik','Kesinti numarası boş.',dataError);
-  if(!Number.isFinite(duration)) add(no,'Tarih eksikliği','Başlangıç veya bitiş tarihi okunamadı.',dataError);
-  else if(duration<0) add(no,'Negatif süre','Bitiş başlangıçtan önce.',dataError);
-  if(!Number.isFinite(count)) add(no,'Abone sayısı eksik','Abone sayısı boş veya sayısal değil.',dataError);
-  else if(count===0) add(no,'4. Etkilenen Abone Sayısı Sıfır · Tablo-1','Kademe '+(interval.kademe||'—')+', etkilenen abone 0.');
-  else if(count<0) add(no,'Negatif abone sayısı','Etkilenen abone sayısı negatif.',dataError);
-  if(row.gerilim.toUpperCase()==='AG' && hours>=0 && hours*60<20) add(no,'3. AG Kısa Kesinti','Kademe '+(interval.kademe||'—')+', '+(hours*60).toLocaleString('tr-TR',{maximumFractionDigits:3})+' dk.');
-  if(count>=25000) add(no,'7. Etkilenen Abone Sayısı 25.000 ve Üzeri','Kademe '+(interval.kademe||'—')+', '+count.toLocaleString('tr-TR')+' abone.');
-  if(duration===0) add(no,'Sıfır süre','Başlangıç ve bitiş eşit.');
+  else add(no,'Kesinti numarası eksik','Kesinti numarası boş.',dataError,'',{Kesintiler:[row]});
+  if(!Number.isFinite(duration)) add(no,'Tarih eksikliği','Başlangıç veya bitiş tarihi okunamadı.',dataError,'',{Kesintiler:[row]});
+  else if(duration<0) add(no,'Negatif süre','Bitiş başlangıçtan önce.',dataError,'',{Kesintiler:[row]});
+  if(!Number.isFinite(count)) add(no,'Abone sayısı eksik','Abone sayısı boş veya sayısal değil.',dataError,'',{Kesintiler:[row]});
+  else if(count===0) add(no,'4. Etkilenen Abone Sayısı Sıfır · Tablo-1','Kademe '+(interval.kademe||'—')+', etkilenen abone 0.','İnceleme','',{Kesintiler:[row]});
+  else if(count<0) add(no,'Negatif abone sayısı','Etkilenen abone sayısı negatif.',dataError,'',{Kesintiler:[row]});
+  if(row.gerilim.toUpperCase()==='AG' && hours>=0 && hours*60<20) add(no,'3. AG Kısa Kesinti','Kademe '+(interval.kademe||'—')+', '+(hours*60).toLocaleString('tr-TR',{maximumFractionDigits:3})+' dk.','İnceleme','',{Kesintiler:[row]});
+  if(count>=25000) add(no,'7. Etkilenen Abone Sayısı 25.000 ve Üzeri','Kademe '+(interval.kademe||'—')+', '+count.toLocaleString('tr-TR')+' abone.','İnceleme','',{Kesintiler:[row]});
+  if(duration===0) add(no,'Sıfır süre','Başlangıç ve bitiş eşit.','İnceleme','',{Kesintiler:[row]});
  }
  for(const [no, rows] of outages){
   const validHours=rows.map(row=>row.hours).filter(Number.isFinite);
@@ -920,19 +956,19 @@ function analyze(data,signalWindow=30,qualityDays={},status={}){
   for(const row of rows) group(stages,row.kademe,row);
   for(const [stage, entries] of stages){
    if(entries.length<2) continue;
-   if(stage) add(no,'Mükerrer kesinti kademesi',stage+' numaralı kademe '+entries.length+' satırda tekrar ediyor.',dataError,stage);
+   if(stage) add(no,'Mükerrer kesinti kademesi',stage+' numaralı kademe '+entries.length+' satırda tekrar ediyor.',dataError,stage,{Kesintiler:entries.map(entry=>entry.row)});
    else add(no,'Mükerrer kesinti numarası',entries.length+' satırda aynı kesinti numarası.',dataError);
   }
  }
  for(const row of data.Tum_Kesintiler??[]){
   if(id(row.id) && number(row.total_customer_count)===0){
-   add(id(row.id),'4. Etkilenen Abone Sayısı Sıfır · Tüm Kesintiler','Etkilenen abone 0.'+(row.kademe?' Kademe '+row.kademe+'.':''),'İnceleme',id(row.parent_id));
+   add(id(row.id),'4. Etkilenen Abone Sayısı Sıfır · Tüm Kesintiler','Etkilenen abone 0.'+(row.kademe?' Kademe '+row.kademe+'.':''),'İnceleme',id(row.parent_id),{Tum_Kesintiler:[row]});
   }
  }
  for(const row of data.Trafolar??[]){
   const no=id(row.kesinti_no), code=id(row.trafo_kodu), ranges=outages.get(no);
   if(!ranges){
-   if(code && no) add(no,'Trafo kesinti referansı yok','Trafo '+code+' için Tablo-1 kesintisi bulunamadı.',dataError,code);
+   if(code && no) add(no,'Trafo kesinti referansı yok','Trafo '+code+' için Tablo-1 kesintisi bulunamadı.',dataError,code,{Trafolar:[row]});
    continue;
   }
   if(!code) continue;
@@ -951,35 +987,35 @@ function analyze(data,signalWindow=30,qualityDays={},status={}){
   for(const row of data[name]??[]){
    const no=id(row.kesinti_no), event=id(row.kayit_no), code=id(row.trafo_kodu), stamp=date(row.kayit_zamani);
    const matches=outages.get(no), ref='Kayıt '+(event||'—');
-   if(name==='OSOS' && no && event) group(osos,JSON.stringify([no,event]),true);
-   if(!no){add('EŞLEŞMEMİŞ','Boşta '+name,ref+', zaman '+(row.kayit_zamani||'—')+', trafo '+(code||'—')+'.','İnceleme',event);continue;}
-   if(!matches){add(no,name+' kesinti referansı yok',ref+' için Tablo-1 kesintisi bulunamadı.','İnceleme',event);continue;}
+   if(name==='OSOS' && no && event) group(osos,JSON.stringify([no,event]),row);
+   if(!no){add('EŞLEŞMEMİŞ','Boşta '+name,ref+', zaman '+(row.kayit_zamani||'—')+', trafo '+(code||'—')+'.','İnceleme',event,{[name]:[row]});continue;}
+   if(!matches){add(no,name+' kesinti referansı yok',ref+' için Tablo-1 kesintisi bulunamadı.','İnceleme',event,{[name]:[row]});continue;}
    if(name!=='SCADA'){
     const title=name+' yanlış kesinti bağlantısı adayı';
-    if(code && affected.has(no) && !affected.get(no).has(code)) add(no,title,ref+' için '+code+' etkilenen trafolar arasında yok.','İnceleme',event);
+    if(code && affected.has(no) && !affected.get(no).has(code)) add(no,title,ref+' için '+code+' etkilenen trafolar arasında yok.','İnceleme',event,{[name]:[row]});
     const valid=matches.filter(x=>Number.isFinite(x.start) && x.end>=x.start);
-    if(Number.isFinite(stamp) && valid.length && !valid.some(x=>x.start-window<=stamp && stamp<=x.end+window)) add(no,title,ref+' için kayıt zamanı kesinti aralığının ±'+signalWindow+' dk dışında.','İnceleme',event);
+    if(Number.isFinite(stamp) && valid.length && !valid.some(x=>x.start-window<=stamp && stamp<=x.end+window)) add(no,title,ref+' için kayıt zamanı kesinti aralığının ±'+signalWindow+' dk dışında.','İnceleme',event,{[name]:[row]});
    }
-   if(!Number.isFinite(stamp)) add(no,name+' kayıt zamanı eksik',ref+' için kayıt zamanı okunamadı.',dataError,event);
+   if(!Number.isFinite(stamp)) add(no,name+' kayıt zamanı eksik',ref+' için kayıt zamanı okunamadı.',dataError,event,{[name]:[row]});
   }
  }
  if(data.Ihbar?.length){
   osos.clear();
   for(const row of data.Ihbar){
    const no=id(row.outage_id), event=id(row.id);
-   if(fold(row.source_code)==='osos' && no && event) group(osos,JSON.stringify([no,event]),true);
+   if(fold(row.source_code)==='osos' && no && event) group(osos,JSON.stringify([no,event]),row);
   }
  }
  for(const [key, rows] of osos){
   if(rows.length<2) continue;
   const [no,event]=JSON.parse(key);
-  add(no,duplicateTitle,'OSOS olayı '+rows.length+' satırda aynı kesintiye bağlı. Kaynak dosyadaki satır tekrarını kontrol edin.','Veri hatası adayı',event);
+  add(no,duplicateTitle,'OSOS olayı '+rows.length+' satırda aynı kesintiye bağlı. Kaynak dosyadaki satır tekrarını kontrol edin.','Veri hatası adayı',event,{[data.Ihbar?.length?'Ihbar':'OSOS']:rows});
  }
  Object.assign(status,additionalChecks(data,outages,qualityDays,add,date));
  return findings;
 }
 
-return {duplicateTitle, date, id, noticeCoverage, analyze};
+return {duplicateTitle, date, id, noticeCoverage, analyze, evidenceByFinding};
 })();
 const charts = (()=>{
 const {date} = engine;
@@ -1456,6 +1492,138 @@ function mountDaily(el,nf){
  };
 }
 
+function mountFindingDetails(el,nf){
+ const {id,date,evidenceByFinding}=engine;
+ const reportNames={Kesintiler:'İnavitas Tablo-1',Tum_Kesintiler:'Tüm Kesintiler',Ihbar:'İhbar Raporu',Trafolar:'Trafo Raporu',CRM:'CRM',OSOS:'OSOS',SCADA:'SCADA'};
+ const timeFormat=new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'medium',timeZone:'UTC'});
+ const dialog=el('finding-detail');
+ const results=el('finding-records');
+ const sources=['Kesintiler','Tum_Kesintiler','Ihbar','CRM','OSOS','SCADA','Trafolar'];
+ let data={}, tablo=new Map(), all=new Map();
+ const time=value=>{
+  const stamp=date(value);
+  return Number.isFinite(stamp) ? timeFormat.format(stamp) : value;
+ };
+ function makeNode(tag,text){
+  const element=document.createElement(tag);
+  if(text!==undefined) element.textContent=text;
+  return element;
+ }
+ function recordCard(source,row){
+  const isTablo=source==='Kesintiler';
+  const isOutage=isTablo || source==='Tum_Kesintiler';
+  const card=makeNode('article');
+  card.className='finding-record';
+  const number=isTablo ? row.kesinti_no : row.id||row.kayit_no||row.trafo_kodu;
+  const heading=reportNames[source]+' · '+(number || 'Numara yok');
+  card.append(makeNode('h4',heading));
+  const where=[row.il||row.outage_city||row.fault_city,row.ilce||row.outage_district||row.fault_district].filter(Boolean).join(' / ');
+  const linked=tablo.get(id(row.parent_id))?.[0];
+  let values;
+  if(isOutage){
+   values=[
+    ['Şebeke unsuru',isTablo ? row.unsur : row.outage_component_name],
+    ['Şebeke unsuru tipi',row.unsur_tipi||row.network_element_type||row.component_type],
+    ['Kesinti nedeni',row.kesinti_nedeni||linked?.kesinti_nedeni||row.reason_code],
+    ['Bildirim durumu',row.bildirim_durumu||row.bildirime_gore||row.bildirim_turu||linked?.bildirim_durumu],
+    ['Kesinti sebebi',row.kesinti_sebebi||linked?.kesinti_sebebi||row.cause_code],
+    ['Başlangıç',time(row.baslangic||row.daily_started_at)],['Bitiş',time(row.bitis||row.daily_ended_at)],
+    ['İl / İlçe',where],['Kademe',row.kademe],['Gerilim / Kaynak',row.kesinti_kaynagi||row.gerilim||row.source_code],
+    ['Etkilenen abone',row.abone_sayisi??row.total_customer_count],['Bağlı ana kesinti',row.parent_id]
+   ];
+  }else if(source==='Trafolar'){
+   values=[['Trafo adı',row.trafo_adi],['Merkez kodu',row.merkez_kodu],['Kesinti no',row.kesinti_no],
+    ['Mahalle',row.mahalle],['Başlangıç',time(row.trafo_baslangic)],['Bitiş',time(row.trafo_bitis)]];
+  }else{
+   values=[['Bildirim kaynağı',row.source_code||source],['Bağlı kesinti',row.outage_id||row.kesinti_no],
+    ['Oluşturulma',time(row.created_at||row.kayit_zamani)],['Bitiş',time(row.ended_at)],
+    ['İl / İlçe',where],['Mahalle',row.fault_neighborhood],['Trafo kodu',row.transformer_code||row.trafo_kodu],
+    ['Vatandaş açıklaması',row.crm_description||row.aciklama],['Ekip açıklaması',files.teamDescriptionFields.map(field=>row[field]).find(Boolean)]];
+  }
+  values.push(['Rapor satırı',row.rapor_satiri]);
+  const facts=makeNode('dl');
+  for(const [label,value] of values){
+   const fact=makeNode('div');
+   if(label==='Şebeke unsuru'||label.endsWith('açıklaması')) fact.className='finding-wide';
+   fact.append(makeNode('dt',label),makeNode('dd',value===undefined||value===null||value===''?'—':String(value)));
+   facts.append(fact);
+  }
+  card.append(facts);
+  return card;
+ }
+ function addRecords(source,records){
+  if(!records?.length) return;
+  const section=makeNode('section');
+  const grid=makeNode('div');
+  grid.className='finding-record-grid';
+  section.append(makeNode('h3',reportNames[source]+' · '+nf.format(records.length)+' kayıt'),grid);
+  const more=makeNode('button','Daha fazla kayıt göster');
+  more.className='secondary';
+  more.type='button';
+  let displayed=0;
+  const showMore=()=>{
+   for(const record of records.slice(displayed,displayed+12)) grid.append(recordCard(source,record));
+   displayed+=12;
+   more.hidden=displayed>=records.length;
+  };
+  more.onclick=showMore;
+  showMore();
+  section.append(more);
+  results.append(section);
+ }
+ function show(finding){
+  const [number,topic,level,description,reference]=finding;
+  const no=id(number);
+  const evidence=evidenceByFinding.get(finding);
+  const selected=new Map();
+  for(const [source,rows] of evidence??[]) selected.set(source,[...rows]);
+  const fullRows=selected.get('Tum_Kesintiler');
+  if(!selected.has('Kesintiler')){
+   const related=fullRows ? [...new Set(fullRows.flatMap(row=>tablo.get(id(row.parent_id))??[]))] : tablo.get(no);
+   if(related?.length) selected.set('Kesintiler',related);
+   else if(!fullRows && all.has(no)) selected.set('Tum_Kesintiler',all.get(no));
+  }
+  if(/^17\.|^34\./.test(topic)){
+   const types=topic.startsWith('17.') ? ['osos','scada'] : ['osos'];
+   selected.set('Ihbar',(data.Ihbar??[]).filter(row=>id(row.outage_id)===no && types.includes(files.fold(row.source_code))));
+   if(topic.startsWith('34.')) selected.set('Trafolar',(data.Trafolar??[]).filter(row=>id(row.kesinti_no)===no));
+  }
+  el('finding-detail-title').textContent=topic;
+  el('finding-detail-level').textContent=[number!=='—'?number:'',level,reference?'Referans '+reference:''].filter(Boolean).join(' · ');
+  el('finding-detail-description').textContent=description;
+  results.replaceChildren();
+  for(const source of sources) addRecords(source,selected.get(source));
+  if(!results.childElementCount) results.append(makeNode('p','Yüklenen raporlarda bu bulguyla ilişkili bir kayıt bulunamadı.'));
+  dialog.showModal();
+ }
+ function button(finding,text){
+  const control=makeNode('button',text||'Detay');
+  control.className='daily-detail-button';
+  control.type='button';
+  control.setAttribute('aria-label',finding[1]+' · Kesinti '+finding[0]+' · Detayı aç');
+  control.onclick=()=>show(finding);
+  return control;
+ }
+ return {
+  button,
+  update(reports={}){
+   if(dialog.open) dialog.close();
+   results.replaceChildren();
+   data=reports;
+   tablo=new Map();
+   all=new Map();
+   for(const [map,rows,field] of [[tablo,data.Kesintiler,'kesinti_no'],[all,data.Tum_Kesintiler,'id']]){
+    for(const row of rows??[]){
+     const key=id(row[field]);
+     if(!key) continue;
+     if(!map.has(key)) map.set(key,[]);
+     map.get(key).push(row);
+    }
+   }
+  }
+ };
+}
+
 function startApp(){
 const {drawCharts,clearCharts} = charts;
 const {schemas,fold,loadFile} = files;
@@ -1476,6 +1644,7 @@ const controlTitles=[
 ];
 const inputs={}, nf=new Intl.NumberFormat('tr-TR');
 const daily=mountDaily(el,nf);
+const findingDetails=mountFindingDetails(el,nf);
 let findings=[], filtered=[], completed=false, current=0;
 const pageSize=30;
 for(const name of names){
@@ -1512,7 +1681,8 @@ function render(reset=true){
   const row=el('rows').insertRow();
   values.forEach((value,index)=>{
    const cell=row.insertCell();
-   if(index===2){
+   if(index===0) cell.append(findingDetails.button(values,value==='—'?'Detay':value));
+   else if(index===2){
     const badge=document.createElement('span');badge.className='badge';badge.dataset.level=value;badge.textContent=value;cell.append(badge);
    } else cell.textContent=value || '—';
   });
@@ -1542,11 +1712,10 @@ function renderRepeatedFindings(outageIds){
   group.addEventListener('toggle',()=>{
    if(!group.open||group.childElementCount>1) return;
    const list=document.createElement('ul');
-   for(const [,topic,level,detail,ref] of rows){
+   for(const finding of rows){
+    const [,topic,level,detail,ref]=finding;
     const item=document.createElement('li');
-    const title=document.createElement('strong');
-    title.textContent=topic;
-    item.append(title,' · '+[level,detail,ref].filter(Boolean).join(' · '));
+    item.append(findingDetails.button(finding,topic),' · '+[level,detail,ref].filter(Boolean).join(' · '));
     list.append(item);
    }
    group.append(list);
@@ -1557,6 +1726,7 @@ function renderRepeatedFindings(outageIds){
 }
 function reset(){
  daily.update();
+ findingDetails.update();
  findings=[];completed=false;clearCharts();
  for(const key of ['count','total','links','duplicates','notice-count','notice-scada','notice-osos','notice-crm']) el(key).textContent='—';
  el('notice-other').hidden=true;
@@ -1572,6 +1742,7 @@ function show(data,options){
  if(!data.Kesintiler?.length) throw Error('İhbarları karşılaştırmak ve kontrolleri çalıştırmak için Inavitas Tablo-1 dosyasını da yükleyin.');
  const qualityStatus={};
  findings=analyze(data,30,options,qualityStatus);
+ findingDetails.update(data);
  completed=true;
  const outageIds=new Set(data.Kesintiler.map(r=>normalizeId(r.kesinti_no)).filter(Boolean));
  renderRepeatedFindings(outageIds);
