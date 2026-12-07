@@ -242,7 +242,8 @@ tbody tr:hover{background:#19273c}
 <div id="repeated-findings" tabindex="0" role="region" aria-labelledby="repeated-title"></div>
 </section>
 <section class="panel results" id="results"><div class="results-head"><h2>Kontrol bulguları</h2><button class="secondary" id="download" disabled>CSV raporunu indir</button></div>
-<div id="overlap-results-breakdown" class="overlap-breakdown" aria-label="İç içe kesinti kırılımı" aria-live="polite" hidden></div>
+<div id="overlap-results-breakdown" class="overlap-breakdown" aria-label="Tespit türü" aria-live="polite" hidden></div>
+<div id="partial-results-voltage" class="overlap-breakdown" aria-label="Gerilim seviyesi" hidden></div>
 <p>İlgili kayıtları görmek için kesinti numarasına tıklayın.</p>
 <div class="filters"><input id="query" type="search" aria-label="Bulgularda ara" placeholder="Kesinti no, kayıt no veya tespit ara"><select id="category" aria-label="Kontrol başlığı"><option value="">Tüm kontrol başlıkları</option></select><select id="severity" aria-label="Bulgu seviyesi"><option value="">Tüm seviyeler</option><option>Veri hatası</option><option>Veri hatası adayı</option><option>İnceleme</option></select></div>
 <div class="table"><table><thead><tr><th>Kesinti no</th><th>Kontrol başlığı</th><th>Seviye</th><th>Tespit</th><th>Referans</th></tr></thead><tbody id="rows"></tbody></table></div><div id="pagination" class="pagination" hidden><button class="secondary" id="prev">Önceki</button><span id="page"></span><button class="secondary" id="next">Sonraki</button></div></section>
@@ -251,7 +252,8 @@ tbody tr:hover{background:#19273c}
 <div><h2 id="finding-detail-title"></h2><p id="finding-detail-level"></p></div>
 <form method="dialog"><button class="secondary" type="submit" autofocus>Kapat</button></form>
 </div>
-<div id="overlap-detail-breakdown" class="overlap-breakdown" aria-label="Çakışan kesinti çiftleri" hidden></div>
+<div id="overlap-detail-breakdown" class="overlap-breakdown" aria-label="Kesinti çiftlerinin tespit türü" hidden></div>
+<div id="partial-detail-voltage" class="overlap-breakdown" aria-label="Kesinti çiftlerinin gerilim seviyesi" hidden></div>
 <p id="finding-detail-description"></p>
 <div id="finding-records"></div>
 </dialog>
@@ -521,6 +523,7 @@ function records(name, rows, date1904){
  const missing=required.filter(field=>!headers.includes(field));
  if(missing.length) throw Error(name+' sayfasında eksik sütunlar: '+missing.join(', '));
  const indices=inputFields.map(field=>headers.indexOf(field));
+ const ososEndIndex=name==='OSOS' ? headers.indexOf('ended_at') : -1;
  const noticeFields=['transformer_code','fault_neighborhood','crm_description','fault_city','fault_district',...teamDescriptionFields].map(field=>[field,headers.indexOf(field)]);
  const parentIndex=headers.findIndex(h=>h==='parent_outage_id' || h==='parent_outage_id_tablo_1_kesinti');
  const stageIndex=headers.findIndex(h=>h==='step' || h==='step_kademe');
@@ -537,6 +540,10 @@ function records(name, rows, date1904){
    for(const field of fields){
     if(/baslangic|bitis|_zamani$|^(created|ended)_at$/.test(field) && /^\d+(\.\d+)?$/.test(record[field])) record[field]=String(+record[field]+1462);
    }
+  }
+  if(ososEndIndex>=0){
+   const ended=String(row[ososEndIndex]??'').trim();
+   record.ended_at=date1904 && /^\d+(\.\d+)?$/.test(ended) ? String(+ended+1462) : ended;
   }
   if(inavitas){
    record.isletme=[record.il,record.ilce].filter(Boolean).join(' / ');
@@ -822,8 +829,22 @@ function spanText(ms){
  const minutes=Math.floor(seconds/60)%60;
  return [hours&&hours+' sa',minutes&&minutes+' dk',(seconds%60 || !seconds)&&seconds%60+' sn'].filter(Boolean).join(' ');
 }
-function assetGroups(groups,add){
- for(const {label, intervals, type} of groups.values()){
+function indexOsosRestoration(data){
+ const byOutage=new Map();
+ const imported=Boolean(data.Ihbar?.length);
+ for(const row of (imported?data.Ihbar:data.OSOS)??[]){
+  if(imported && fold(row.source_code)!=='osos') continue;
+  const no=id(imported?row.outage_id:row.kesinti_no);
+  if(!no) continue;
+  group(byOutage,no,{
+   row,source:imported?'Ihbar':'OSOS',transformer:fold(row.transformer_code||row.trafo_kodu),
+   start:date(imported?row.created_at:row.kayit_zamani),end:date(row.ended_at)
+  });
+ }
+ return byOutage;
+}
+function assetGroups(groups,add,ososByOutage,trafoCodes){
+ for(const [key,{label,intervals,type}] of groups){
   intervals.sort((a,b)=>a.start-b.start || b.end-a.end);
   let active=[], preceding;
   for(const row of intervals){
@@ -840,8 +861,20 @@ function assetGroups(groups,add){
     }
    }
    if(!overlaps.length && preceding && preceding.no!==row.no && row.start-preceding.end<3*60*minute){
-    add(preceding.no,'2. Parçalı Kesinti · '+type,
-     label+'. Bitiş '+stampText(preceding.end)+', sonraki başlangıç '+stampText(row.start)+'. Fark '+spanText(row.start-preceding.end)+'.','İnceleme',row.no,{Kesintiler:[preceding.row,row.row]});
+    const codes=type==='Trafo' ? trafoCodes.get(JSON.stringify([key,preceding.no])) : null;
+    const signals=(ososByOutage.get(preceding.no)??[]).filter(signal=>
+     (!codes || codes.has(signal.transformer)) && !(signal.start>preceding.end) && !(signal.end<preceding.start));
+    const restored=signals.length && signals.every(signal=>Number.isFinite(signal.end) &&
+     signal.end<row.start && !(signal.end<signal.start));
+    if(!restored){
+     const evidence={Kesintiler:[preceding.row,row.row]};
+     if(signals.length) evidence[signals[0].source]=signals.map(signal=>signal.row);
+     const ososNote=signals.length
+      ? ' İlgili OSOS kayıtlarının tümü için ikinci kesinti öncesi enerji dönüşü doğrulanamadı.'
+      : ' İlgili OSOS enerji dönüş kaydı bulunamadı.';
+     add(preceding.no,'2. Parçalı Kesinti · '+type,
+      label+'. Bitiş '+stampText(preceding.end)+', sonraki başlangıç '+stampText(row.start)+'. Fark '+spanText(row.start-preceding.end)+'.'+ososNote,'İnceleme',row.no,evidence);
+    }
    }
    active=[...overlaps,row];
   }
@@ -913,7 +946,7 @@ function signalChecks(data,outages,add){
 }
 const number=value=>value==null || String(value).trim()==='' ? NaN : Number(String(value).trim().replace(',','.'));
 function analyze(data,signalWindow=30,qualityDays={},status={}){
- const findings=[], seen=new Map(), outages=new Map(), affected=new Map(), assets=new Map(), trafoLinks=new Set();
+ const findings=[], seen=new Map(), outages=new Map(), affected=new Map(), assets=new Map(), trafoLinks=new Set(), trafoCodes=new Map();
  const add=(no,topic,detail,level='İnceleme',ref='',evidence={})=>{
   const row=[no||'—',topic,level,detail,ref];
   const key=JSON.stringify(row);
@@ -980,6 +1013,9 @@ function analyze(data,signalWindow=30,qualityDays={},status={}){
   }
   if(!code) continue;
   const link=JSON.stringify([code,no]);
+  if(!trafoCodes.has(link)) trafoCodes.set(link,new Set());
+  const codes=trafoCodes.get(link);
+  for(const codeValue of [code,row.merkez_kodu].map(fold).filter(Boolean)) codes.add(codeValue);
   if(trafoLinks.has(link)) continue;
   trafoLinks.add(link);
   if(!affected.has(no)) affected.set(no,new Set());
@@ -987,7 +1023,7 @@ function analyze(data,signalWindow=30,qualityDays={},status={}){
   const label=['Trafo '+code,row.trafo_adi,row.merkez_kodu].filter(Boolean).join(' / ');
   for(const range of ranges) addAsset('Trafo',code,label,range);
  }
- assetGroups(assets,add);
+ assetGroups(assets,add,indexOsosRestoration(data),trafoCodes);
  signalChecks(data,outages,add);
  const window=signalWindow*minute, osos=new Map();
  for(const name of ['CRM','OSOS','SCADA']){
@@ -1509,25 +1545,44 @@ const relatedOutageIds=finding=>groupedFindingDetails.get(finding)?.outageIds??i
 const findingMembers=finding=>groupedFindingDetails.get(finding)?.members??[finding];
 const overlapTypes=['Şebeke unsuru','Trafo'];
 const isOverlap=topic=>/^1\.(?: |$)/.test(topic);
+const isPartial=topic=>/^2\.(?: |$)/.test(topic);
+const isPairFinding=topic=>isOverlap(topic)||isPartial(topic);
+const voltageBuckets=['AG','OG','AG / OG','Belirtilmemiş'];
+function outageVoltage(row){
+ const explicit=String(row.gerilim??'').trim().toUpperCase();
+ if(explicit==='AG'||explicit==='OG') return explicit;
+ return files.fold(row.kesinti_kaynagi).match(/(?:^|_)(ag|og)$/)?.[1]?.toUpperCase()??'';
+}
+function pairVoltages(member){
+ const rows=engine.evidenceByFinding.get(member)?.get('Kesintiler');
+ const voltages=[...(rows??[])].map(outageVoltage);
+ if(voltages.includes('AG') && voltages.includes('OG')) return 'AG / OG';
+ return voltages.length>=2 && voltages.every(Boolean) ? voltages[0] : 'Belirtilmemiş';
+}
+const pairKey=member=>JSON.stringify([...itemOutageIds(member),findingId(member[4])].sort());
 const overlapMemberType=member=>member[1].split(' · ').at(-1);
 const overlapProjections=new WeakMap();
-function overlapSelection(finding,mode){
- if(!isOverlap(finding[1]) || !mode) return finding;
- const members=findingMembers(finding);
- if(mode==='both') return overlapTypes.every(type=>members.some(member=>overlapMemberType(member)===type)) ? finding : null;
- const selected=members.filter(member=>overlapMemberType(member)===mode);
+function overlapSelection(finding,mode='',voltage=''){
+ if(!isPairFinding(finding[1]) || (!mode && !voltage)) return finding;
+ let selected=findingMembers(finding);
+ if(voltage) selected=selected.filter(member=>pairVoltages(member)===voltage);
+ if(mode==='both' && !overlapTypes.every(type=>selected.some(member=>overlapMemberType(member)===type))) return null;
+ if(mode && mode!=='both') selected=selected.filter(member=>overlapMemberType(member)===mode);
  if(!selected.length) return null;
  const projected=summarizeFindingEntries(selected.map(member=>({
   finding:member,heading:finding[1],ids:[...itemOutageIds(member),findingId(member[4])].filter(Boolean)
  })));
- overlapProjections.set(projected,{original:finding,mode});
+ overlapProjections.set(projected,{original:finding,mode,voltage});
  return projected;
+}
+function projectFindings(findings,mode,voltage){
+ return mode||voltage ? findings.map(finding=>overlapSelection(finding,mode,voltage)).filter(Boolean) : findings;
 }
 function overlapBreakdown(findings,countPairs=false){
  const matches=new Map(overlapTypes.map(type=>[type,new Set()]));
  let both=0;
  for(const finding of findings){
-  if(!isOverlap(finding[1])) continue;
+  if(!isPairFinding(finding[1])) continue;
   const present=new Set();
   for(const member of findingMembers(finding)){
    const type=overlapMemberType(member);
@@ -1536,7 +1591,7 @@ function overlapBreakdown(findings,countPairs=false){
    present.add(type);
    const ids=itemOutageIds(member);
    const other=findingId(member[4]);
-   if(countPairs && ids.length && other && other!==ids[0]) pairs.add(JSON.stringify([ids[0],other].sort()));
+   if(countPairs && ids.length && other && other!==ids[0]) pairs.add(pairKey(member));
    else if(!countPairs) pairs.add(finding);
   }
   if(present.size===2) both++;
@@ -1545,10 +1600,21 @@ function overlapBreakdown(findings,countPairs=false){
 }
 function renderOverlapBreakdown(target,findings,nf,{countPairs=false,active='',select}){
  const {counts,both}=overlapBreakdown(findings,countPairs);
- const suffix=countPairs?' çift':' bulgu';
  const entries=counts.map(([type,count])=>[type,type+' bazlı',count]);
  if(!countPairs && both) entries.push(['both','Her iki türde de bulunan',both]);
- entries.unshift(['','Tümü',null]);
+ renderBreakdownButtons(target,entries,nf,countPairs?' çift':' bulgu',active,select);
+}
+function renderVoltageBreakdown(target,findings,nf,{countPairs=false,active='',select}){
+ const counts=new Map(voltageBuckets.map(voltage=>[voltage,new Set()]));
+ for(const finding of findings){
+  for(const member of findingMembers(finding)) counts.get(pairVoltages(member)).add(countPairs?pairKey(member):finding);
+ }
+ const entries=[...counts].filter(([voltage,groups])=>groups.size || voltage==='AG'||voltage==='OG')
+  .map(([voltage,groups])=>[voltage,voltage,groups.size]);
+ renderBreakdownButtons(target,entries,nf,countPairs?' çift':' bulgu',active,select,'Tüm gerilimler');
+}
+function renderBreakdownButtons(target,entries,nf,suffix,active,select,allLabel='Tümü'){
+ entries.unshift(['',allLabel,null]);
  const focused=target.contains(document.activeElement);
  target.replaceChildren();
  for(const [mode,label,count] of entries){
@@ -1670,7 +1736,7 @@ function mountFindingDetails(el,nf){
     ['Bildirim durumu',row.bildirim_durumu||row.bildirime_gore||row.bildirim_turu||linked?.bildirim_durumu],
     ['Kesinti sebebi',row.kesinti_sebebi||linked?.kesinti_sebebi||row.cause_code],
     ['Başlangıç',time(row.baslangic||row.daily_started_at)],['Bitiş',time(row.bitis||row.daily_ended_at)],
-    ['İl / İlçe',where],['Kademe',row.kademe],['Gerilim / Kaynak',row.kesinti_kaynagi||row.gerilim||row.source_code],
+    ['İl / İlçe',where],['Kademe',row.kademe],['Gerilim seviyesi',outageVoltage(row)],['Kesinti kaynağı',row.kesinti_kaynagi||row.source_code],
     ['Etkilenen abone',row.abone_sayisi??row.total_customer_count],['Bağlı ana kesinti',row.parent_id]
    ];
   }else if(source==='Trafolar'){
@@ -1732,11 +1798,12 @@ function mountFindingDetails(el,nf){
   }
   return selected;
  }
- function show(finding,mode){
+ function show(finding,mode,voltage){
   const projection=overlapProjections.get(finding);
   const original=projection?.original??finding;
   const active=mode??projection?.mode??'';
-  finding=overlapSelection(original,active)??original;
+  const activeVoltage=voltage??projection?.voltage??'';
+  finding=overlapSelection(original,active,activeVoltage)??original;
   const [number,topic,level]=finding;
   const selected=new Map();
   for(const member of findingMembers(finding)){
@@ -1748,9 +1815,14 @@ function mountFindingDetails(el,nf){
   el('finding-detail-title').textContent=topic;
   el('finding-detail-level').textContent=[number!=='—'?number:'',level].filter(Boolean).join(' · ');
   const breakdown=el('overlap-detail-breakdown');
-  breakdown.hidden=!isOverlap(topic);
-  if(!breakdown.hidden) renderOverlapBreakdown(breakdown,[original],nf,{
-   countPairs:true,active,select:type=>show(original,type)
+  breakdown.hidden=!isPairFinding(topic);
+  if(!breakdown.hidden) renderOverlapBreakdown(breakdown,projectFindings([original],'',activeVoltage),nf,{
+   countPairs:true,active,select:type=>show(original,type,activeVoltage)
+  });
+  const voltageBreakdown=el('partial-detail-voltage');
+  voltageBreakdown.hidden=!isPartial(topic);
+  if(!voltageBreakdown.hidden) renderVoltageBreakdown(voltageBreakdown,projectFindings([original],active,''),nf,{
+   countPairs:true,active:activeVoltage,select:type=>show(original,active,type)
   });
   el('finding-detail-description').textContent=formatFindingEvidence(finding);
   results.replaceChildren();
@@ -1808,8 +1880,12 @@ const inputs={}, nf=new Intl.NumberFormat('tr-TR');
 const daily=mountDaily(el,nf);
 const findingDetails=mountFindingDetails(el,nf);
 let findings=[], filtered=[], completed=false, current=0;
-let overlapMode='', overlapCandidates=[];
+let overlapMode='', partialVoltage='', overlapCandidates=[];
 const pageSize=30;
+function resetPairFilters(){
+ overlapMode='';
+ partialVoltage='';
+}
 for(const name of names){
  if(primary.includes(name)){
   inputs[name]=el('upload-'+name);
@@ -1833,8 +1909,7 @@ function render(reset=true){
    return matchesTopic && (!severity || severity===level) &&
     (!query || fold([no,topic,formatFindingEvidence(finding)].join(' ')).includes(query));
   });
-  const mode=isOverlap(category)?overlapMode:'';
-  filtered=mode ? overlapCandidates.map(finding=>overlapSelection(finding,mode)).filter(Boolean) : overlapCandidates;
+  filtered=isPairFinding(category) ? projectFindings(overlapCandidates,overlapMode,isPartial(category)?partialVoltage:'') : overlapCandidates;
  }
  el('rows').replaceChildren();
  const pages=Math.ceil(filtered.length/pageSize);
@@ -1842,10 +1917,16 @@ function render(reset=true){
  el('prev').disabled=current===0;el('next').disabled=current>=pages-1;
  el('page').textContent=(current+1)+' / '+pages+' sayfa';
  el('download').disabled=!filtered.length;
+ const category=el('category').value;
  const breakdown=el('overlap-results-breakdown');
- breakdown.hidden=!isOverlap(el('category').value);
- if(!breakdown.hidden) renderOverlapBreakdown(breakdown,overlapCandidates,nf,{
+ breakdown.hidden=!isPairFinding(category);
+ if(!breakdown.hidden) renderOverlapBreakdown(breakdown,projectFindings(overlapCandidates,'',partialVoltage),nf,{
   active:overlapMode,select:type=>{overlapMode=type;render();}
+ });
+ const voltageBreakdown=el('partial-results-voltage');
+ voltageBreakdown.hidden=!isPartial(category);
+ if(!voltageBreakdown.hidden) renderVoltageBreakdown(voltageBreakdown,projectFindings(overlapCandidates,overlapMode,''),nf,{
+  active:partialVoltage,select:type=>{partialVoltage=type;render();}
  });
  if(!filtered.length){
   empty(!completed?'Kontroller çalıştırıldığında bulgular burada görünür.':findings.length?'Filtrelere uyan bulgu bulunamadı.':'Çalıştırılan kontrollerde bulgu bulunamadı.');
@@ -1901,7 +1982,7 @@ function renderRepeatedFindings(outageIds){
 function reset(){
  daily.update();
  findingDetails.update();
- findings=[];overlapMode='';completed=false;clearCharts();
+ findings=[];resetPairFilters();completed=false;clearCharts();
  for(const key of ['count','total','links','duplicates','notice-count','notice-scada','notice-osos','notice-crm']) el(key).textContent='—';
  el('notice-other').hidden=true;
  el('repeated-findings').replaceChildren();
@@ -1921,7 +2002,7 @@ function show(data,options){
  const outageIds=new Set(data.Kesintiler.map(r=>normalizeId(r.kesinti_no)).filter(Boolean));
  renderRepeatedFindings(outageIds);
  drawCharts(findings,data.Ihbar??[],topic=>{
-  overlapMode='';el('category').value=topic;el('query').value='';el('severity').value='';render();el('results').scrollIntoView();
+  resetPairFilters();el('category').value=topic;el('query').value='';el('severity').value='';render();el('results').scrollIntoView();
  });
  const summary={count:outageIds.size,total:findings.length,links:findings.filter(r=>r[1].includes('yanlış kesinti bağlantısı') || (/^18[AB]\. /.test(r[1]) && findingMembers(r).some(member=>!member[3].includes('doğrulanamadı')))).length,duplicates:findings.filter(r=>r[1]===duplicateTitle).length};
  for(const [key,value] of Object.entries(summary)) el(key).textContent=nf.format(value);
@@ -1985,7 +2066,7 @@ function show(data,options){
   if(count){
    el('category').add(new Option(prefix+' '+title+' (tümü)',prefix));
    item.onclick=()=>{
-    overlapMode='';el('category').value=prefix;el('query').value='';el('severity').value='';render();
+    resetPairFilters();el('category').value=prefix;el('query').value='';el('severity').value='';render();
     el('results').scrollIntoView({block:'start'});
    };
   }
@@ -2219,7 +2300,7 @@ el('download').onclick=()=>{
 };
 el('run').onclick=()=>run(false);el('demo').onclick=()=>run(true);
 el('query').oninput=()=>render();
-el('category').onchange=()=>{overlapMode='';render();};
+el('category').onchange=()=>{resetPairFilters();render();};
 el('severity').onchange=()=>render();
 el('prev').onclick=()=>{current--;render(false);};
 el('next').onclick=()=>{current++;render(false);};
