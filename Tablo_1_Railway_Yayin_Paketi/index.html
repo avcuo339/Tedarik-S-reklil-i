@@ -909,8 +909,8 @@ function assetGroups(groups,add,ososByOutage,trafoCodes){
     const codes=type==='Trafo' ? trafoCodes.get(JSON.stringify([key,preceding.no])) : null;
     const signals=(ososByOutage.get(preceding.no)??[]).filter(signal=>
      (!codes || codes.has(signal.transformer)) && !(signal.start>preceding.end) && !(signal.end<preceding.start));
-    const restored=signals.length && signals.every(signal=>Number.isFinite(signal.end) &&
-     signal.end<row.start && !(signal.end<signal.start));
+    // OSOS report creation can follow restoration when the signal is recorded late.
+    const restored=signals.length && signals.every(signal=>Number.isFinite(signal.end) && signal.end<row.start);
     if(!restored){
      const evidence={Kesintiler:[preceding.row,row.row]};
      if(signals.length) evidence[signals[0].source]=signals.map(signal=>signal.row);
