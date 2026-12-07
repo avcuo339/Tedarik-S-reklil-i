@@ -172,6 +172,9 @@ tbody tr:hover{background:#19273c}
 .finding-dialog-head{display:flex;justify-content:space-between;align-items:start;gap:1rem}
 .finding-dialog-head h2{margin-bottom:.2rem}
 #finding-detail-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.overlap-breakdown{display:flex;flex-wrap:wrap;gap:.45rem .75rem;margin:.55rem 0;color:var(--muted);font-size:.87rem}
+.overlap-breakdown span{padding:.35rem .6rem;border:1px solid var(--line);border-radius:.4rem;background:var(--field)}
+.overlap-breakdown strong{color:var(--ink)}
 #finding-records section{margin-top:1rem}
 #finding-records h3{font-size:.95rem;margin:0 0 .55rem}
 .finding-record-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:.65rem;margin-bottom:.65rem}
@@ -237,6 +240,7 @@ tbody tr:hover{background:#19273c}
 <div id="repeated-findings" tabindex="0" role="region" aria-labelledby="repeated-title"></div>
 </section>
 <section class="panel results" id="results"><div class="results-head"><h2>Kontrol bulguları</h2><button class="secondary" id="download" disabled>CSV raporunu indir</button></div>
+<div id="overlap-results-breakdown" class="overlap-breakdown" aria-label="İç içe kesinti kırılımı" aria-live="polite" hidden></div>
 <p>İlgili kayıtları görmek için kesinti numarasına tıklayın.</p>
 <div class="filters"><input id="query" type="search" aria-label="Bulgularda ara" placeholder="Kesinti no, kayıt no veya tespit ara"><select id="category" aria-label="Kontrol başlığı"><option value="">Tüm kontrol başlıkları</option></select><select id="severity" aria-label="Bulgu seviyesi"><option value="">Tüm seviyeler</option><option>Veri hatası</option><option>Veri hatası adayı</option><option>İnceleme</option></select></div>
 <div class="table"><table><thead><tr><th>Kesinti no</th><th>Kontrol başlığı</th><th>Seviye</th><th>Tespit</th><th>Referans</th></tr></thead><tbody id="rows"></tbody></table></div><div id="pagination" class="pagination" hidden><button class="secondary" id="prev">Önceki</button><span id="page"></span><button class="secondary" id="next">Sonraki</button></div></section>
@@ -245,6 +249,7 @@ tbody tr:hover{background:#19273c}
 <div><h2 id="finding-detail-title"></h2><p id="finding-detail-level"></p></div>
 <form method="dialog"><button class="secondary" type="submit" autofocus>Kapat</button></form>
 </div>
+<div id="overlap-detail-breakdown" class="overlap-breakdown" aria-label="Çakışan kesinti çiftleri" hidden></div>
 <p id="finding-detail-description"></p>
 <div id="finding-records"></div>
 </dialog>
@@ -1500,6 +1505,41 @@ const itemOutageIds=finding=>{
 };
 const relatedOutageIds=finding=>groupedFindingDetails.get(finding)?.outageIds??itemOutageIds(finding);
 const findingMembers=finding=>groupedFindingDetails.get(finding)?.members??[finding];
+const overlapTypes=['Şebeke unsuru','Trafo'];
+const isOverlap=topic=>/^1\.(?: |$)/.test(topic);
+function overlapBreakdown(findings,countPairs=false){
+ const matches=new Map(overlapTypes.map(type=>[type,new Set()]));
+ let both=0;
+ for(const finding of findings){
+  if(!isOverlap(finding[1])) continue;
+  const present=new Set();
+  for(const member of findingMembers(finding)){
+   const type=member[1].split(' · ').at(-1);
+   const pairs=matches.get(type);
+   if(!pairs) continue;
+   present.add(type);
+   const ids=itemOutageIds(member);
+   const other=findingId(member[4]);
+   if(countPairs && ids.length && other && other!==ids[0]) pairs.add(JSON.stringify([ids[0],other].sort()));
+   else if(!countPairs) pairs.add(finding);
+  }
+  if(present.size===2) both++;
+ }
+ return {counts:overlapTypes.map(type=>[type,matches.get(type).size]),both};
+}
+function renderOverlapBreakdown(target,findings,nf,countPairs=false){
+ const {counts,both}=overlapBreakdown(findings,countPairs);
+ const entries=counts.map(([type,count])=>[type+' bazlı',nf.format(count)+(countPairs?' çift':' bulgu')]);
+ if(!countPairs && both) entries.push(['Her iki türde de bulunan',nf.format(both)+' bulgu']);
+ target.replaceChildren();
+ for(const [label,value] of entries){
+  const chip=document.createElement('span');
+  const number=document.createElement('strong');
+  number.textContent=value;
+  chip.append(label+' · ',number);
+  target.append(chip);
+ }
+}
 function formatFindingEvidence(finding){
  return findingMembers(finding).map(([,topic,,description,ref])=>
   [topic!==finding[1]?topic:'',description,ref?'Referans '+ref:''].filter(Boolean).join(' · ')
@@ -1675,6 +1715,9 @@ function mountFindingDetails(el,nf){
   }
   el('finding-detail-title').textContent=topic;
   el('finding-detail-level').textContent=[number!=='—'?number:'',level].filter(Boolean).join(' · ');
+  const breakdown=el('overlap-detail-breakdown');
+  breakdown.hidden=!isOverlap(topic);
+  if(!breakdown.hidden) renderOverlapBreakdown(breakdown,[finding],nf,true);
   el('finding-detail-description').textContent=formatFindingEvidence(finding);
   results.replaceChildren();
   for(const source of sources) addRecords(source,[...(selected.get(source)??[])]);
@@ -1762,6 +1805,9 @@ function render(reset=true){
  el('prev').disabled=current===0;el('next').disabled=current>=pages-1;
  el('page').textContent=(current+1)+' / '+pages+' sayfa';
  el('download').disabled=!filtered.length;
+ const breakdown=el('overlap-results-breakdown');
+ breakdown.hidden=!isOverlap(el('category').value);
+ if(!breakdown.hidden) renderOverlapBreakdown(breakdown,filtered,nf);
  if(!filtered.length){
   empty(!completed?'Kontroller çalıştırıldığında bulgular burada görünür.':findings.length?'Filtrelere uyan bulgu bulunamadı.':'Çalıştırılan kontrollerde bulgu bulunamadı.');
  }
