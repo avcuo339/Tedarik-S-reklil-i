@@ -1492,6 +1492,80 @@ function mountDaily(el,nf){
  };
 }
 
+const groupedFindingDetails=new WeakMap();
+const findingId=value=>engine.id(value);
+const itemOutageIds=finding=>{
+ const id=findingId(finding[0]);
+ return id && id!=='—' && id!=='EŞLEŞMEMİŞ' ? [id] : [];
+};
+const relatedOutageIds=finding=>groupedFindingDetails.get(finding)?.outageIds??itemOutageIds(finding);
+const findingMembers=finding=>groupedFindingDetails.get(finding)?.members??[finding];
+function formatFindingEvidence(finding){
+ return findingMembers(finding).map(([,topic,,description,ref])=>
+  [topic!==finding[1]?topic:'',description,ref?'Referans '+ref:''].filter(Boolean).join(' · ')
+ ).join('\n');
+}
+function groupFindings(rows){
+ const buckets=new Map();
+ const pairGroups=new Map();
+ for(const finding of rows){
+  const [,topic,,description,ref]=finding;
+  const pair=/^[12]\. /.test(topic);
+  const heading=/^(?:1|2|8|9|10|11|12|13)\. /.test(topic) ? topic.split(' · ')[0] : topic;
+  const entry={finding,heading,ids:itemOutageIds(finding)};
+  if(pair){
+   const other=findingId(ref);
+   if(other && !entry.ids.includes(other)) entry.ids.push(other);
+   if(!pairGroups.has(heading)) pairGroups.set(heading,{leaders:new Map(),entries:[]});
+   const group=pairGroups.get(heading);
+   if(entry.ids.length===2){
+    const [first,second]=entry.ids;
+    const root=findOutageGroup(group.leaders,first);
+    const otherRoot=findOutageGroup(group.leaders,second);
+    if(root!==otherRoot) group.leaders.set(otherRoot,root);
+   }
+   group.entries.push(entry);
+   continue;
+  }
+  const key=JSON.stringify([heading,entry.ids[0]??'',entry.ids.length?'':ref||description]);
+  if(!buckets.has(key)) buckets.set(key,[]);
+  buckets.get(key).push(entry);
+ }
+ for(const {leaders,entries} of pairGroups.values()){
+  for(const entry of entries){
+   const key=JSON.stringify([entry.heading,findOutageGroup(leaders,entry.ids[0])]);
+   if(!buckets.has(key)) buckets.set(key,[]);
+   buckets.get(key).push(entry);
+  }
+ }
+ const positions=new Map(rows.map((row,i)=>[row,i]));
+ return [...buckets.values()].sort((a,b)=>positions.get(a[0].finding)-positions.get(b[0].finding)).map(entries=>{
+  const {heading,finding:first}=entries[0];
+  const outageIds=[...new Set(entries.flatMap(entry=>entry.ids))];
+  if(entries.length===1 && heading===first[1] && outageIds.length<=1) return first;
+  const members=entries.map(entry=>entry.finding);
+  const priority=['Veri hatası','Veri hatası adayı','İnceleme'];
+  const level=priority.find(value=>members.some(row=>row[2]===value))??first[2];
+  const refs=[...new Set(members.map(row=>row[4]).filter(Boolean))];
+  const detail=outageIds.length>2 ? outageIds.length+' kesinti · '+members.length+' ilişkili tespit'
+   : first[3]+(members.length>1?' · '+(members.length-1)+' ek tespit':'');
+  const finding=[outageIds.join(' / ')||first[0],heading,level,detail,
+   refs.length>1 ? refs[0]+' + '+(refs.length-1) : refs[0]??''];
+  groupedFindingDetails.set(finding,{outageIds,members});
+  return finding;
+ });
+}
+function findOutageGroup(leaders,id){
+ let root=id;
+ while(leaders.has(root)) root=leaders.get(root);
+ while(id!==root){
+  const parent=leaders.get(id);
+  leaders.set(id,root);
+  id=parent;
+ }
+ return root;
+}
+
 function mountFindingDetails(el,nf){
  const {id,date,evidenceByFinding}=engine;
  const reportNames={Kesintiler:'İnavitas Tablo-1',Tum_Kesintiler:'Tüm Kesintiler',Ihbar:'İhbar Raporu',Trafolar:'Trafo Raporu',CRM:'CRM',OSOS:'OSOS',SCADA:'SCADA'};
@@ -1571,8 +1645,8 @@ function mountFindingDetails(el,nf){
   section.append(more);
   results.append(section);
  }
- function show(finding){
-  const [number,topic,level,description,reference]=finding;
+ function collectRecords(finding){
+  const [number,topic]=finding;
   const no=id(number);
   const evidence=evidenceByFinding.get(finding);
   const selected=new Map();
@@ -1588,11 +1662,22 @@ function mountFindingDetails(el,nf){
    selected.set('Ihbar',(data.Ihbar??[]).filter(row=>id(row.outage_id)===no && types.includes(files.fold(row.source_code))));
    if(topic.startsWith('34.')) selected.set('Trafolar',(data.Trafolar??[]).filter(row=>id(row.kesinti_no)===no));
   }
+  return selected;
+ }
+ function show(finding){
+  const [number,topic,level]=finding;
+  const selected=new Map();
+  for(const member of findingMembers(finding)){
+   for(const [source,records] of collectRecords(member)){
+    if(!selected.has(source)) selected.set(source,new Set());
+    for(const record of records) selected.get(source).add(record);
+   }
+  }
   el('finding-detail-title').textContent=topic;
-  el('finding-detail-level').textContent=[number!=='—'?number:'',level,reference?'Referans '+reference:''].filter(Boolean).join(' · ');
-  el('finding-detail-description').textContent=description;
+  el('finding-detail-level').textContent=[number!=='—'?number:'',level].filter(Boolean).join(' · ');
+  el('finding-detail-description').textContent=formatFindingEvidence(finding);
   results.replaceChildren();
-  for(const source of sources) addRecords(source,selected.get(source));
+  for(const source of sources) addRecords(source,[...(selected.get(source)??[])]);
   if(!results.childElementCount) results.append(makeNode('p','Yüklenen raporlarda bu bulguyla ilişkili bir kayıt bulunamadı.'));
   dialog.showModal();
  }
@@ -1664,9 +1749,12 @@ function render(reset=true){
  if(reset){
   current=0;
   const query=fold(el('query').value), category=el('category').value, severity=el('severity').value;
-  filtered=findings.filter(([no,topic,level,detail,ref])=>
-   (!category || category===topic || (category.endsWith('.') && topic.startsWith(category+' '))) && (!severity || severity===level) &&
-   (!query || fold([no,topic,detail,ref].join(' ')).includes(query)));
+  filtered=findings.filter(finding=>{
+   const [no,topic,level]=finding;
+   const matchesTopic=!category || category===topic || (category.endsWith('.') && topic.startsWith(category+' '));
+   return matchesTopic && (!severity || severity===level) &&
+    (!query || fold([no,topic,formatFindingEvidence(finding)].join(' ')).includes(query));
+  });
  }
  el('rows').replaceChildren();
  const pages=Math.ceil(filtered.length/pageSize);
@@ -1693,10 +1781,11 @@ function renderRepeatedFindings(outageIds){
  container.replaceChildren();
  const groups=new Map();
  for(const finding of findings){
-  const no=normalizeId(finding[0]);
-  if(!outageIds.has(no)) continue;
-  if(!groups.has(no)) groups.set(no,[]);
-  groups.get(no).push(finding);
+  for(const no of relatedOutageIds(finding)){
+   if(!outageIds.has(no)) continue;
+   if(!groups.has(no)) groups.set(no,[]);
+   groups.get(no).push(finding);
+  }
  }
  const repeated=[...groups].filter(([,rows])=>rows.length>1)
   .sort(([a,first],[b,second])=>second.length-first.length||a.localeCompare(b,'tr',{numeric:true}));
@@ -1741,7 +1830,7 @@ function reset(){
 function show(data,options){
  if(!data.Kesintiler?.length) throw Error('İhbarları karşılaştırmak ve kontrolleri çalıştırmak için Inavitas Tablo-1 dosyasını da yükleyin.');
  const qualityStatus={};
- findings=analyze(data,30,options,qualityStatus);
+ findings=groupFindings(analyze(data,30,options,qualityStatus));
  findingDetails.update(data);
  completed=true;
  const outageIds=new Set(data.Kesintiler.map(r=>normalizeId(r.kesinti_no)).filter(Boolean));
@@ -1749,7 +1838,7 @@ function show(data,options){
  drawCharts(findings,data.Ihbar??[],topic=>{
   el('category').value=topic;el('query').value='';el('severity').value='';render();el('results').scrollIntoView();
  });
- const summary={count:outageIds.size,total:findings.length,links:findings.filter(r=>r[1].includes('yanlış kesinti bağlantısı') || (/^18[AB]\. /.test(r[1]) && !r[3].includes('doğrulanamadı'))).length,duplicates:findings.filter(r=>r[1]===duplicateTitle).length};
+ const summary={count:outageIds.size,total:findings.length,links:findings.filter(r=>r[1].includes('yanlış kesinti bağlantısı') || (/^18[AB]\. /.test(r[1]) && findingMembers(r).some(member=>!member[3].includes('doğrulanamadı')))).length,duplicates:findings.filter(r=>r[1]===duplicateTitle).length};
  for(const [key,value] of Object.entries(summary)) el(key).textContent=nf.format(value);
  const topics=[...new Set(findings.map(row=>row[1]))].sort((a,b)=>a.localeCompare(b,'tr',{numeric:true}));
  el('category').length=1;
@@ -2033,7 +2122,12 @@ function csvCell(value){
 }
 el('download').onclick=()=>{
  const headings=['Kesinti no','Kontrol başlığı','Seviye','Tespit','Referans'];
- const csv=[headings,...filtered].map(row=>row.map(csvCell).join(';')).join('\r\n');
+ const exportRows=filtered.map(finding=>{
+  const [no,topic,level]=finding;
+  const refs=[...new Set(findingMembers(finding).map(row=>row[4]).filter(Boolean))].join(' / ');
+  return [no,topic,level,formatFindingEvidence(finding),refs];
+ });
+ const csv=[headings,...exportRows].map(row=>row.map(csvCell).join(';')).join('\r\n');
  const url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
  const a=document.createElement('a');a.href=url;a.download='Tablo-1_Kontrol_Bulgulari.csv';a.click();
  setTimeout(()=>URL.revokeObjectURL(url),1000);
