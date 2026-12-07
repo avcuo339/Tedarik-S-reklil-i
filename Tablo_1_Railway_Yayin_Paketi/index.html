@@ -727,6 +727,41 @@ function repeatedCrmContacts(rows,outages,add,parseTime){
  }
 }
 
+function crmNewOutageCandidates(neighborhoods,add){
+ const limit=6*60*60*1000;
+ const dateFormat=new Intl.DateTimeFormat('tr-TR',{dateStyle:'short',timeStyle:'medium',timeZone:'UTC'});
+ const numberFormat=new Intl.NumberFormat('tr-TR');
+ for(const reports of neighborhoods.values()){
+  reports.sort((a,b)=>a.time-b.time);
+  const nextDifferent=[];
+  for(let i=reports.length-1;i>=0;i--){
+   nextDifferent[i]=reports[i].phone===reports[i+1]?.phone ? nextDifferent[i+1] : i+1;
+  }
+  let start=0;
+  while(start<reports.length){
+   const first=reports[start];
+   const until=first.time+limit;
+   const different=reports[nextDifferent[start]];
+   if(!different || different.time>until){
+    start++;
+    continue;
+   }
+   let end=nextDifferent[start]+1;
+   while(end<reports.length && reports[end].time<=until) end++;
+   const cluster=reports.slice(start,end);
+   const phones=new Set(cluster.map(report=>report.phone));
+   const where=[first.row.fault_city,first.row.fault_district,first.row.fault_neighborhood].join(' / ');
+   const startLabel=dateFormat.format(first.time);
+   const endLabel=dateFormat.format(cluster.at(-1).time);
+   const ref=id(first.row.id)||(first.row.rapor_satiri?'Rapor satırı '+first.row.rapor_satiri:where+' · '+startLabel);
+   add('','14.C. Boşta CRM İçin Yeni Kesinti Adayı',
+    where+' · '+numberFormat.format(phones.size)+' farklı abone · '+numberFormat.format(cluster.length)+' ihbar · İlk '+startLabel+' · Son '+endLabel,
+    'İnceleme',ref,{Ihbar:cluster.map(report=>report.row)});
+   start=end;
+  }
+ }
+}
+
 function additionalChecks(data,outages,days,add,parseTime){
  repeatedCrmContacts(data.Ihbar??[],outages,add,parseTime);
  const trafos=new Map();
@@ -757,7 +792,7 @@ function additionalChecks(data,outages,days,add,parseTime){
    for(const interval of valid) ranges.push(interval);
   }
  }
- const links=new Map();
+ const links=new Map(), unmatchedCrm=new Map(), seenCrm=new Set();
  for(const row of data.Ihbar??[]){
   const source=fold(row.source_code), code=id(row.outage_id), ref=id(row.id);
   const check=noticeNumbers[source];
@@ -776,6 +811,14 @@ function additionalChecks(data,outages,days,add,parseTime){
      add(interval.no,'14.B. Boşta CRM İçin Kesinti Önerisi',
       'Önerilen KOD_No '+interval.no+' · '+row.fault_neighborhood+' · İhbar '+row.created_at+
       ' · Kesinti '+interval.row.baslangic+' – '+interval.row.bitis+' · Mevcut outage id '+shown(code)+rowText(row),'İnceleme',ref,{Ihbar:[row],Kesintiler:[interval.row]});
+    }
+    if(!suggested.size && Number.isFinite(time) && (!ref||!seenCrm.has(ref))){
+     const place=[row.fault_city,row.fault_district,row.fault_neighborhood].map(normalized);
+     const phone=customerPhone(row);
+     if(phone && place.every(value=>value && value!=='-' && value!=='—')){
+      if(ref) seenCrm.add(ref);
+      location(unmatchedCrm,JSON.stringify(place),()=>[]).push({row,time,phone});
+     }
     }
    }
    if(source==='osos'){
@@ -837,6 +880,7 @@ function additionalChecks(data,outages,days,add,parseTime){
    }
   }
  }
+ crmNewOutageCandidates(unmatchedCrm,add);
  return qualityRanks(outages,days,add);
 }
 
@@ -1930,7 +1974,7 @@ const baseTitles=[
 ];
 const controlTitles=[
  ...baseTitles.map((title,index)=>[String(index+1),title]),
- ['14','Boşta CRM'],['14.B','Boşta CRM İçin Kesinti Önerisi'],['15','Boşta OSOS'],['15.B','Boşta OSOS İçin Kesinti Önerisi'],['16','Boşta SCADA'],['17','AG Kesintisinde OSOS ve SCADA'],
+ ['14','Boşta CRM'],['14.B','Boşta CRM İçin Kesinti Önerisi'],['14.C','Boşta CRM İçin Yeni Kesinti Adayı'],['15','Boşta OSOS'],['15.B','Boşta OSOS İçin Kesinti Önerisi'],['16','Boşta SCADA'],['17','AG Kesintisinde OSOS ve SCADA'],
  ['18A','OSOS Trafo Eşleşmesi'],['18B','CRM Mahalle Eşleşmesi'],['19','Mükerrer Trafo'],['20B','Uzun Süreli Kesinti İhbarı'],
  ['27','SAIDI · İlk 50'],['28','SAIFI · İlk 50'],['34','OSOS Bağlanma Oranı'],
  ['36','Uzun Süreli Kesinti Tazminatı'],['37','AG Kesintisinde OG Abonesi'],['38','Tekrar CRM İhbarında Kesinti Bağlantısı']
@@ -1994,7 +2038,7 @@ function render(reset=true){
   const row=el('rows').insertRow();
   values.forEach((value,index)=>{
    const cell=row.insertCell();
-   if(index===0) cell.append(findingDetails.button(values,value==='—'?'Detay':value));
+   if(index===0) cell.append(findingDetails.button(values,values[1].startsWith('14.C.')?'Grubu aç':value==='—'?'Detay':value));
    else if(index===2){
     const badge=document.createElement('span');badge.className='badge';badge.dataset.level=value;badge.textContent=value;cell.append(badge);
    } else cell.textContent=value || '—';
@@ -2112,9 +2156,13 @@ function show(data,options){
    else if(!stats && !data[signalName]?.length) label='İhbar verisi eksik';
   }
   const matchingRule=code==='18A'||code==='18B';
-  if(!count && ((n>=14 && n<=17)||matchingRule||n===34||code==='20B'||code==='14.B'||code==='15.B')&&!data.Ihbar?.length) label='İhbar raporu eksik';
+  if(!count && ((n>=14 && n<=17)||matchingRule||n===34||code==='20B'||code==='14.B'||code==='14.C'||code==='15.B')&&!data.Ihbar?.length) label='İhbar raporu eksik';
   if(!count && (matchingRule||n===19||n===34||code==='14.B'||code==='15.B')&&!data.Trafolar?.length) label='Trafo raporu eksik';
   if(!count && code==='20B' && data.Ihbar?.length && !data.Ihbar.some(row=>row.crm_description!==undefined)) label='CRM açıklama sütunu eksik';
+  if(!count && code==='14.C' && data.Ihbar?.length){
+   if(!data.Ihbar.some(row=>files.customerPhoneFields.some(field=>row[field]!==undefined))) label='Telefon sütunu eksik';
+   else if(!data.Ihbar.some(row=>row.fault_city&&row.fault_district&&row.fault_neighborhood)) label='İl, ilçe veya mahalle bilgisi eksik';
+  }
   if(!count && n===38){
    if(!data.Ihbar?.length) label='İhbar raporu eksik';
    else if(!data.Ihbar.some(row=>files.customerPhoneFields.some(field=>row[field]!==undefined))) label='Telefon sütunu eksik';
