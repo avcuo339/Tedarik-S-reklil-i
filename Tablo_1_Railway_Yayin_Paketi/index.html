@@ -694,7 +694,7 @@ function customerPhone(row){
  }
  return '';
 }
-function repeatedCrmContacts(rows,add,parseTime){
+function repeatedCrmContacts(rows,outages,add,parseTime){
  const contacts=new Map();
  const seen=new Set();
  for(const row of rows){
@@ -712,8 +712,9 @@ function repeatedCrmContacts(rows,add,parseTime){
   reports.sort((a,b)=>a.time-b.time);
   let previous;
   for(const current of reports){
-   if(previous && previous.time<current.time && current.time-previous.time<=3*60*60*1000 && current.no!==previous.no){
-    const outcome=current.no ? 'Farklı kesintiye bağlanmış' : 'Kesinti bağlantısı boş';
+   const linked=outages.has(current.no);
+   if(!linked && previous && previous.time<current.time && current.time-previous.time<=3*60*60*1000){
+    const outcome=current.no ? 'Bağlı kesinti Tablo-1’de bulunamadı' : 'Kesinti bağlantısı boş';
     const context=['Telefon son 4 hane '+phone.slice(-4),
      'İlk ihbar '+shown(previous.ref)+' · '+shown(previous.row.created_at)+' · Kesinti '+previous.no,
      'Tekrar ihbar '+shown(current.ref)+' · '+shown(current.row.created_at)+' · Kesinti '+shown(current.no),
@@ -721,13 +722,13 @@ function repeatedCrmContacts(rows,add,parseTime){
     add(previous.no,'38. Tekrar CRM İhbarında Kesinti Bağlantısı',
      outcome+' · '+context.join(' · ')+rowText(current.row),'İnceleme',current.ref,{Ihbar:[previous.row,current.row]});
    }
-   if(current.no) previous=current;
+   if(linked) previous=current;
   }
  }
 }
 
 function additionalChecks(data,outages,days,add,parseTime){
- repeatedCrmContacts(data.Ihbar??[],add,parseTime);
+ repeatedCrmContacts(data.Ihbar??[],outages,add,parseTime);
  const trafos=new Map();
  for(const row of data.Trafolar??[]){
   const no=id(row.kesinti_no);
